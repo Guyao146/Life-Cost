@@ -15,14 +15,17 @@
 
 ## 版本升级（永不卸载重装）
 
-签名 keystore 已固定在 `android/lifecost-release.keystore`（有效期到 2056 年），所有版本用它签名。
+签名 keystore 已固定（本地 `android/lifecost-release.keystore` + GitHub Secrets `KEYSTORE_BASE64` 双备份，有效期到 2056 年），所有版本用它签名。
 
-升级流程：
-1. 改 `app/build.gradle.kts` 顶部：`appVersionCode += 1`、`appVersionName` 升一位
-2. `./gradlew assembleRelease`
-3. 新 APK 直接覆盖安装 —— 数据、登录状态全部保留
+升级流程（推荐走云端 CI，手机直接下载）：
+1. 改 `android/app/build.gradle.kts` 顶部：`appVersionCode += 1`、`appVersionName` 升一位
+2. `git push` —— GitHub Actions 自动编译（看 [Actions 页](https://github.com/Guyao146/Life-Cost/actions)）
+3. 构建完成后在 run 详情页 Artifacts 下载 `LifeCost-APK`（内含 `LifeCost-v版本-编号.apk`）
+4. 新 APK 直接覆盖安装 —— 数据、登录状态全部保留
 
-**⚠️ 务必备份 `lifecost-release.keystore`**：签名一旦丢失，以后只能卸载重装（本地离线数据会清空）。
+本地构建也可以：`cd android && ./gradlew assembleRelease`
+
+**⚠️ keystore 已双备份：本地文件 + GitHub Secrets。两者都丢就只能卸载重装（本地离线数据清空）。**
 
 ## 技术要点
 
