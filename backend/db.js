@@ -3,7 +3,8 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DATA_DIR = path.join(__dirname, 'data');
+// 数据目录：默认项目内 data/，生产可用 LIFECOST_DATA_DIR 指到独立位置
+const DATA_DIR = process.env.LIFECOST_DATA_DIR || path.join(__dirname, 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'lifecost.db'));

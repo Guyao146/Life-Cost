@@ -11,7 +11,12 @@ const JWT_SECRET = process.env.JWT_SECRET || 'lifecost-secret-change-me';
 const PORT = process.env.PORT || 3000;
 
 // ---------- 静态文件：生产环境直接托管 web 目录 ----------
-const WEB_DIR = path.join(__dirname, '..', 'web');
+// 兼容两种布局：本地 backend/../web；服务器拍平后 ./web；也可用环境变量指定
+const WEB_DIR =
+  process.env.LIFECOST_WEB_DIR ||
+  (fs.existsSync(path.join(__dirname, 'web'))
+    ? path.join(__dirname, 'web')
+    : path.join(__dirname, '..', 'web'));
 
 async function main() {
   await fastify.register(cors, { origin: true });
