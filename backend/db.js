@@ -56,11 +56,16 @@ function initSchema() {
       category_id INTEGER NOT NULL REFERENCES categories(id),
       type TEXT NOT NULL,
       amount REAL NOT NULL,
-      description TEXT DEFAULT '',
+      description TEXT,
       date TEXT NOT NULL,
       is_deleted INTEGER DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
@@ -111,4 +116,16 @@ function ensureUserDefaults(userId) {
 
 initSchema();
 
-module.exports = { db, nowISO, ensureUserDefaults };
+// settings 表读写（注册开关等运行时配置，优先级高于 .env）
+function getSetting(key) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+
+function setSetting(key, value) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, value);
+}
+
+module.exports = { db, nowISO, ensureUserDefaults, getSetting, setSetting };

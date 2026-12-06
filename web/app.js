@@ -22,6 +22,7 @@ function app() {
     token: localStorage.getItem('lifecost_token') || '',
     // ---- 登录/注册 ----
     authMode: 'login',
+    registrationOpen: true,
     authEmail: '',
     authPassword: '',
     authMsg: '',
@@ -46,6 +47,13 @@ function app() {
     syncLabel: '已同步',
 
     async init() {
+      // 读取服务器注册开关（失败时默认视为开放，不影响登录）
+      try {
+        const res = await fetch(API + '/api/auth/status');
+        const body = await res.json();
+        if (body.code === 0) this.registrationOpen = !!body.data.registrationOpen;
+        if (!this.registrationOpen) this.authMode = 'login';
+      } catch (e) { /* 服务器不可达时不影响界面展示 */ }
       if (this.token) await this.fullSync();
     },
 

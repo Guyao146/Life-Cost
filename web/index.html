@@ -82,7 +82,7 @@
         <input type="password" x-model="authPassword" placeholder="••••••" @keydown.enter="submitAuth()">
       </div>
       <button class="btn-full" @click="submitAuth()" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
-      <p class="switch-auth">
+      <p class="switch-auth" x-show="registrationOpen">
         <span x-show="authMode === 'login'">还没有账号？<a @click="authMode='register'; authMsg=''">立即注册</a></span>
         <span x-show="authMode === 'register'">已有账号？<a @click="authMode='login'; authMsg=''">去登录</a></span>
       </p>

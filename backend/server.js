@@ -5,10 +5,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { db, nowISO, ensureUserDefaults } = require('./db');
+const { db, nowISO, ensureUserDefaults, getSetting, setSetting } = require('./db');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'lifecost-secret-change-me';
 const PORT = process.env.PORT || 3000;
+// 注册开关：.env 默认值（REGISTRATION_ENABLED=true/false），
+// 管理员可通过 API 运行时切换并持久化到 settings 表（优先级更高）
+const REGISTRATION_DEFAULT = (process.env.REGISTRATION_ENABLED || 'true') === 'true';
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+
+function isRegistrationOpen() {
+  const v = getSetting('registration_open');
+  return v === null ? REGISTRATION_DEFAULT : v === '1';
+}
 
 // ---------- 静态文件：生产环境直接托管 web 目录 ----------
 // 兼容两种布局：本地 backend/../web；服务器拍平后 ./web；也可用环境变量指定
@@ -41,7 +50,24 @@ const ok = (data = null, msg = 'success') => ({ code: 0, msg, data });
 const round2 = (n) => Math.round(n * 100) / 100;
 
 // ==================== 认证 ====================
+// 注册开关状态（登录页据此显示/隐藏注册入口，无需认证）
+fastify.get('/api/auth/status', async () => ok({ registrationOpen: isRegistrationOpen() }));
+
+// 管理员切换注册开关：请求头 X-Admin-Key，密钥配置在服务器 .env 的 ADMIN_KEY
+fastify.post('/api/admin/registration', async (req, reply) => {
+  if (!ADMIN_KEY) return reply.code(403).send({ code: 403, msg: '服务器未配置 ADMIN_KEY，无法远程管理' });
+  const key = req.headers['x-admin-key'];
+  if (key !== ADMIN_KEY) return reply.code(401).send({ code: 401, msg: '管理员密钥错误' });
+  const { open } = req.body || {};
+  if (typeof open !== 'boolean') return reply.code(400).send({ code: 400, msg: 'open 必须为 true/false' });
+  setSetting('registration_open', open ? '1' : '0');
+  return ok({ registrationOpen: isRegistrationOpen() });
+});
+
 fastify.post('/api/auth/register', async (req, reply) => {
+  if (!isRegistrationOpen()) {
+    return reply.code(403).send({ code: 403, msg: '注册已关闭，请联系管理员' });
+  }
   const { email, password } = req.body || {};
   if (!email || !password) return reply.code(400).send({ code: 400, msg: '邮箱和密码不能为空' });
   if (password.length < 6) return reply.code(400).send({ code: 400, msg: '密码至少 6 位' });
