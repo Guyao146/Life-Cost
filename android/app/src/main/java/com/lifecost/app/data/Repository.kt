@@ -5,6 +5,7 @@ import com.lifecost.app.net.AuthRequest
 import com.lifecost.app.sync.Mappers.newSyncId
 import com.lifecost.app.sync.Mappers.nowIso
 import com.lifecost.app.sync.SyncEngine
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -20,6 +21,9 @@ class Repository(
     private val txDao = db.transactionDao()
     private val accountDao = db.accountDao()
     private val categoryDao = db.categoryDao()
+    private val itemCategoryDao = db.itemCategoryDao()
+    private val itemDao = db.itemDao()
+    private val itemCheckDao = db.itemCheckDao()
 
     // ---------- 登录 ----------
     suspend fun login(serverUrl: String, email: String, password: String): Result<Unit> = runCatching {
@@ -131,11 +135,94 @@ class Repository(
     suspend fun byCategory(type: String, start: String, end: String): List<CategoryStatRow> =
         txDao.byCategory(type, start, end)
 
+    // ---------- 库存（离线优先） ----------
+    fun observeItemCategories(): Flow<List<ItemCategoryEntity>> = itemCategoryDao.observeAll()
+
+    fun observeItems(): Flow<List<ItemWithInfo>> = itemDao.observeAll()
+
+    suspend fun addItemCategory(name: String, icon: String, color: String): Boolean {
+        return try {
+            val ts = nowIso()
+            itemCategoryDao.insert(
+                ItemCategoryEntity(
+                    id = -System.currentTimeMillis().toInt(),
+                    name = name, icon = icon, color = color,
+                    createdAt = ts, updatedAt = ts, syncId = newSyncId("icat"), pendingSync = 1,
+                )
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    suspend fun addItem(
+        categoryId: Int, name: String, quantity: Double, unit: String,
+        location: String, expireDate: String?, threshold: Double, note: String,
+    ) {
+        val ts = nowIso()
+        itemDao.insert(
+            ItemEntity(
+                syncId = newSyncId(), categoryId = categoryId, name = name.trim(),
+                quantity = quantity, unit = unit.ifBlank { "个" },
+                location = location, expireDate = expireDate, threshold = threshold, note = note,
+                createdAt = ts, updatedAt = ts, pendingSync = 1,
+            )
+        )
+    }
+
+    suspend fun deleteItem(localId: Long) {
+        itemDao.softDelete(localId, nowIso())
+    }
+
+    /** 盘点：更新物品当前数量 + 写入盘点记录 */
+    suspend fun checkItem(localId: Long, quantity: Double, date: String) {
+        val item = itemDao.getByLocalId(localId) ?: return
+        val ts = nowIso()
+        itemDao.insert(item.copy(quantity = quantity, updatedAt = ts, pendingSync = 1))
+        itemCheckDao.insert(
+            ItemCheckEntity(
+                syncId = newSyncId("chk"), itemId = item.id, date = date, quantity = quantity,
+                createdAt = ts, pendingSync = 1,
+            )
+        )
+    }
+
+    suspend fun itemCheckHistory(itemId: Int): List<ItemCheckEntity> = itemCheckDao.getByItem(itemId)
+
+    /** 库存提醒：临期(30天)/过期/低库存（本地计算，offline 可用） */
+    suspend fun inventoryAlerts(): InventoryAlerts {
+        val items = itemDao.allActive()
+        val today = LocalDate.now()
+        val now = java.time.Instant.now().toEpochMilli()
+        val expired = mutableListOf<ItemEntity>()
+        val expiring = mutableListOf<ItemEntity>()
+        val lowStock = mutableListOf<ItemEntity>()
+        for (it in items) {
+            it.expireDate?.let { dateStr ->
+                try {
+                    val d = LocalDate.parse(dateStr)
+                    val diffDays = java.time.Duration.between(today, d).toDays()
+                    if (diffDays < 0) expired.add(it)
+                    else if (diffDays <= 30) expiring.add(it)
+                } catch (e: Exception) { /* 非法日期忽略 */ }
+            }
+            if (it.threshold > 0 && it.quantity <= it.threshold) lowStock.add(it)
+        }
+        return InventoryAlerts(items.size, expired, expiring, lowStock)
+    }
+
+    data class InventoryAlerts(
+        val total: Int,
+        val expired: List<ItemEntity>,
+        val expiring: List<ItemEntity>,
+        val lowStock: List<ItemEntity>,
+    )
+
     // ---------- 同步 ----------
     suspend fun fullSync(): SyncEngine.SyncResult = SyncEngine(api, db, tokenStore).fullSync()
     suspend fun incrementalSync(): SyncEngine.SyncResult = SyncEngine(api, db, tokenStore).incrementalSync()
 
     /** 本地待同步（离线队列）数量 */
-    suspend fun pendingCount(): Int =
-        txDao.getPending().size + accountDao.getPending().size + categoryDao.getPending().size
+    suspend fun pendingCount(): Int = txDao.getPending().size + accountDao.getPending().size + categoryDao.getPending().size + itemCategoryDao.getPending().size + itemDao.getPending().size + itemCheckDao.getPending().size
 }

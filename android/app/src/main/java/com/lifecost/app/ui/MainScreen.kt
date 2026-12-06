@@ -130,8 +130,9 @@ fun MainScreen(
             TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
                 Tab(tab == 0, onClick = { tab = 0 }, text = { Text("账单") })
                 Tab(tab == 1, onClick = { tab = 1; vm.backgroundSync() }, text = { Text("统计") })
+                Tab(tab == 2, onClick = { tab = 2 }, text = { Text("库存") })
             }
-            if (tab == 0) BillTab(vm) else StatsTab(vm)
+            if (tab == 0) BillTab(vm) else if (tab == 1) StatsTab(vm) else InventoryScreen(vm)
         }
     }
 

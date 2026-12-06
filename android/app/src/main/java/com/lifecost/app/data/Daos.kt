@@ -156,3 +156,100 @@ interface TransactionDao {
 
 data class SummaryRow(val income: Double, val expense: Double, val count: Int)
 data class CategoryStatRow(val categoryId: Int, val name: String?, val color: String?, val total: Double, val count: Int)
+
+// ==================== 物品分类 ====================
+@Dao
+interface ItemCategoryDao {
+    @Query("SELECT * FROM item_categories WHERE isDeleted = 0 ORDER BY id")
+    fun observeAll(): Flow<List<ItemCategoryEntity>>
+
+    @Query("SELECT * FROM item_categories")
+    suspend fun getAll(): List<ItemCategoryEntity>
+
+    @Upsert
+    suspend fun upsertAll(list: List<ItemCategoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(category: ItemCategoryEntity)
+
+    @Query("UPDATE item_categories SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE id = :id")
+    suspend fun softDelete(id: Int, ts: String)
+
+    @Query("UPDATE item_categories SET pendingSync = 0 WHERE pendingSync = 1")
+    suspend fun clearPending()
+
+    @Query("SELECT * FROM item_categories WHERE pendingSync = 1")
+    suspend fun getPending(): List<ItemCategoryEntity>
+}
+
+// ==================== 物品 ====================
+/** 物品列表行模型：物品 + 分类信息 */
+data class ItemWithInfo(
+    val localId: Long, val id: Int, val syncId: String,
+    val categoryId: Int, val name: String, val quantity: Double,
+    val unit: String, val location: String, val expireDate: String?,
+    val threshold: Double, val note: String, val createdAt: String,
+    val updatedAt: String, val isDeleted: Int, val pendingSync: Int,
+    val categoryName: String?, val categoryIcon: String?, val categoryColor: String?,
+)
+
+@Dao
+interface ItemDao {
+    @Query(
+        """
+        SELECT i.localId, i.id, i.syncId, i.categoryId, i.name, i.quantity, i.unit,
+               i.location, i.expireDate, i.threshold, i.note, i.createdAt, i.updatedAt,
+               i.isDeleted, i.pendingSync,
+               c.name AS categoryName, c.icon AS categoryIcon, c.color AS categoryColor
+        FROM items i
+        LEFT JOIN item_categories c ON c.id = i.categoryId
+        WHERE i.isDeleted = 0
+        ORDER BY i.expireDate IS NULL, i.name
+        """
+    )
+    fun observeAll(): Flow<List<ItemWithInfo>>
+
+    @Query("SELECT * FROM items WHERE isDeleted = 0")
+    suspend fun getAllActive(): List<ItemEntity>
+
+    @Query("SELECT * FROM items WHERE syncId = :syncId LIMIT 1")
+    suspend fun getBySyncId(syncId: String): ItemEntity?
+
+    @Query("SELECT * FROM items WHERE localId = :localId LIMIT 1")
+    suspend fun getByLocalId(localId: Long): ItemEntity?
+
+    @Upsert
+    suspend fun upsertAll(list: List<ItemEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: ItemEntity): Long
+
+    @Query("UPDATE items SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE localId = :localId")
+    suspend fun softDelete(localId: Long, ts: String)
+
+    @Query("SELECT * FROM items WHERE pendingSync = 1")
+    suspend fun getPending(): List<ItemEntity>
+
+    @Query("UPDATE items SET pendingSync = 0 WHERE pendingSync = 1")
+    suspend fun clearPending()
+
+    /** 库存统计：全部物品 */
+    @Query("SELECT * FROM items WHERE isDeleted = 0")
+    suspend fun allActive(): List<ItemEntity>
+}
+
+// ==================== 盘点记录 ====================
+@Dao
+interface ItemCheckDao {
+    @Query("SELECT * FROM item_checks WHERE itemId = :itemId ORDER BY date DESC, localId DESC LIMIT 50")
+    suspend fun getByItem(itemId: Int): List<ItemCheckEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(check: ItemCheckEntity)
+
+    @Query("SELECT * FROM item_checks WHERE pendingSync = 1")
+    suspend fun getPending(): List<ItemCheckEntity>
+
+    @Query("UPDATE item_checks SET pendingSync = 0 WHERE pendingSync = 1")
+    suspend fun clearPending()
+}

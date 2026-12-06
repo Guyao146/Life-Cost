@@ -68,6 +68,53 @@ function initSchema() {
       value TEXT NOT NULL
     );
 
+    -- 家庭物品库存：物品分类
+    CREATE TABLE IF NOT EXISTS item_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📦',
+      color TEXT DEFAULT '#64748b',
+      is_deleted INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, name)
+    );
+
+    -- 物品：name/quantity/unit/location/expire_date/threshold/note
+    CREATE TABLE IF NOT EXISTS items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      sync_id TEXT UNIQUE,
+      category_id INTEGER NOT NULL REFERENCES item_categories(id),
+      name TEXT NOT NULL,
+      quantity REAL NOT NULL DEFAULT 1,
+      unit TEXT DEFAULT '个',
+      location TEXT DEFAULT '',
+      expire_date TEXT,                -- 保质期到期日 YYYY-MM-DD，可空
+      threshold REAL DEFAULT 0,        -- 低库存预警阈值，0=不预警
+      note TEXT DEFAULT '',
+      is_deleted INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    -- 盘点记录（insert-only，按 sync_id 去重同步，不做 LWW）
+    CREATE TABLE IF NOT EXISTS item_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      sync_id TEXT UNIQUE,
+      item_id INTEGER NOT NULL REFERENCES items(id),
+      date TEXT NOT NULL,              -- 盘点日期
+      quantity REAL NOT NULL,          -- 实际盘点数量
+      note TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id);
+    CREATE INDEX IF NOT EXISTS idx_item_checks_item ON item_checks(item_id);
+    CREATE INDEX IF NOT EXISTS idx_item_checks_user ON item_checks(user_id, date);
+
     CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
     CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
     CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
@@ -101,6 +148,18 @@ const DEFAULT_CATEGORIES = [
   { name: '其他收入', type: 'income', color: '#64748b' },
 ];
 
+const DEFAULT_ITEM_CATEGORIES = [
+  { name: '食品饮料', icon: '🥫', color: '#f97316' },
+  { name: '日用清洁', icon: '🧴', color: '#06b6d4' },
+  { name: '生鲜蔬果', icon: '🥬', color: '#22c55e' },
+  { name: '药品医疗', icon: '💊', color: '#ef4444' },
+  { name: '电子数码', icon: '📱', color: '#3b82f6' },
+  { name: '文具书籍', icon: '📚', color: '#8b5cf6' },
+  { name: '衣物被服', icon: '👕', color: '#ec4899' },
+  { name: '工具杂物', icon: '🛠️', color: '#64748b' },
+  { name: '其他物品', icon: '📦', color: '#eab308' },
+];
+
 function ensureUserDefaults(userId) {
   const ts = nowISO();
   const insertAccount = db.prepare(
@@ -112,9 +171,31 @@ function ensureUserDefaults(userId) {
     'INSERT OR IGNORE INTO categories (user_id, name, type, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
   );
   for (const c of DEFAULT_CATEGORIES) insertCategory.run(userId, c.name, c.type, c.color, ts, ts);
+
+  const insertItemCategory = db.prepare(
+    'INSERT OR IGNORE INTO item_categories (user_id, name, icon, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  for (const c of DEFAULT_ITEM_CATEGORIES) insertItemCategory.run(userId, c.name, c.icon, c.color, ts, ts);
 }
 
 initSchema();
+
+// 老用户回填：库存功能上线前注册的用户没有默认物品分类，启动时补齐
+{
+  const existing = db.prepare('SELECT id FROM users').all();
+  if (existing.length > 0) {
+    const ins = db.prepare(
+      'INSERT OR IGNORE INTO item_categories (user_id, name, icon, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    const ts = nowISO();
+    for (const u of existing) {
+      for (const c of DEFAULT_ITEM_CATEGORIES) {
+        ins.run(u.id, c.name, c.icon, c.color, ts, ts);
+      }
+    }
+    console.log(`已为 ${existing.length} 个用户回填默认物品分类`);
+  }
+}
 
 // settings 表读写（注册开关等运行时配置，优先级高于 .env）
 function getSetting(key) {

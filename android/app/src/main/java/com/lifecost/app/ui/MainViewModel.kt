@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.lifecost.app.data.AccountEntity
 import com.lifecost.app.data.AppDatabase
 import com.lifecost.app.data.CategoryEntity
+import com.lifecost.app.data.ItemCategoryEntity
+import com.lifecost.app.data.ItemWithInfo
 import com.lifecost.app.data.Repository
 import com.lifecost.app.data.SummaryRow
 import com.lifecost.app.data.TokenStore
@@ -65,6 +67,27 @@ class MainViewModel(
 
     val categories: StateFlow<List<CategoryEntity>> =
         repo.observeCategories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(3000), emptyList())
+
+    // ---- 库存 ----
+    val itemCategories: StateFlow<List<ItemCategoryEntity>> =
+        repo.observeItemCategories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(3000), emptyList())
+
+    val items: StateFlow<List<ItemWithInfo>> =
+        repo.observeItems().stateIn(viewModelScope, SharingStarted.WhileSubscribed(3000), emptyList())
+
+    val invAlerts = MutableStateFlow<Repository.InventoryAlerts>(Repository.InventoryAlerts(0, emptyList(), emptyList(), emptyList()))
+    val inventoryMsg = MutableStateFlow("")
+
+    init {
+        if (loggedIn) refreshAll()
+        // 库存提醒：从 Flow 中实时计算（每 10 秒刷新一次，低成本）
+        viewModelScope.launch {
+            while (true) {
+                invAlerts.value = repo.inventoryAlerts()
+                kotlinx.coroutines.delay(10000)
+            }
+        }
+    }
 
     val billSummary = MutableStateFlow(SummaryRow(0.0, 0.0, 0))
     val statsSummary = MutableStateFlow(SummaryRow(0.0, 0.0, 0))
@@ -148,6 +171,45 @@ class MainViewModel(
             val ok = repo.addCategory(name, type, color)
             if (ok) { pendingCount.value += 1; backgroundSync() }
             onResult(ok)
+        }
+    }
+
+    // ---- 库存操作 ----
+    fun addItemCategory(name: String, icon: String, color: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = repo.addItemCategory(name, icon, color)
+            if (ok) { pendingCount.value += 1; backgroundSync() }
+            onResult(ok)
+        }
+    }
+
+    fun addItem(
+        categoryId: Int, name: String, quantity: Double, unit: String,
+        location: String, expireDate: String?, threshold: Double, note: String,
+    ) {
+        viewModelScope.launch {
+            if (categoryId <= 0 || name.isBlank()) { inventoryMsg.value = "请填写物品名和分类"; return@launch }
+            if (quantity < 0) { inventoryMsg.value = "数量不能为负"; return@launch }
+            repo.addItem(categoryId, name, quantity, unit, location, expireDate, threshold, note)
+            pendingCount.value += 1
+            backgroundSync()
+        }
+    }
+
+    fun deleteItem(localId: Long) {
+        viewModelScope.launch {
+            repo.deleteItem(localId)
+            pendingCount.value += 1
+            backgroundSync()
+        }
+    }
+
+    fun checkItem(localId: Long, quantity: Double, date: String) {
+        viewModelScope.launch {
+            if (quantity < 0) { inventoryMsg.value = "数量不能为负"; return@launch }
+            repo.checkItem(localId, quantity, date)
+            pendingCount.value += 1
+            backgroundSync()
         }
     }
 

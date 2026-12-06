@@ -66,6 +66,9 @@ data class SyncData(
     val accounts: List<AccountDto> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
     val transactions: List<TransactionDto> = emptyList(),
+    val itemCategories: List<ItemCategoryDto> = emptyList(),
+    val items: List<ItemDto> = emptyList(),
+    val itemChecks: List<ItemCheckDto> = emptyList(),
 )
 
 @Serializable
@@ -76,6 +79,9 @@ data class PushRequest(
     val transactions: List<TransactionDto> = emptyList(),
     val accounts: List<AccountDto> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
+    val itemCategories: List<ItemCategoryDto> = emptyList(),
+    val items: List<ItemDto> = emptyList(),
+    val itemChecks: List<ItemCheckDto> = emptyList(),
 )
 
 @Serializable
@@ -99,6 +105,49 @@ data class TxUpsert(
     val amount: Double,
     val description: String = "",
     val date: String,
+)
+
+// ---------- 物品 ----------
+@Serializable
+data class ItemCategoryDto(
+    val id: Int = 0,
+    val name: String = "",
+    val icon: String = "📦",
+    val color: String = "#64748b",
+    val is_deleted: Int = 0,
+    val created_at: String = "",
+    val updated_at: String = "",
+)
+
+@Serializable
+data class ItemDto(
+    val id: Int = 0,
+    val sync_id: String = "",
+    val category_id: Int = 0,
+    val name: String = "",
+    val quantity: Double = 0.0,
+    val unit: String = "个",
+    val location: String = "",
+    val expire_date: String? = null,
+    val threshold: Double = 0.0,
+    val note: String = "",
+    val is_deleted: Int = 0,
+    val created_at: String = "",
+    val updated_at: String = "",
+    val category_name: String? = null,
+    val category_icon: String? = null,
+    val category_color: String? = null,
+)
+
+@Serializable
+data class ItemCheckDto(
+    val id: Int = 0,
+    val sync_id: String = "",
+    val item_id: Int = 0,
+    val date: String = "",
+    val quantity: Double = 0.0,
+    val note: String = "",
+    val created_at: String = "",
 )
 
 // ---------- 服务器地址校验 ----------

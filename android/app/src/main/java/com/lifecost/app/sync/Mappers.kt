@@ -2,9 +2,15 @@ package com.lifecost.app.sync
 
 import com.lifecost.app.data.AccountEntity
 import com.lifecost.app.data.CategoryEntity
+import com.lifecost.app.data.ItemCategoryEntity
+import com.lifecost.app.data.ItemCheckEntity
+import com.lifecost.app.data.ItemEntity
 import com.lifecost.app.data.TransactionEntity
 import com.lifecost.app.net.AccountDto
 import com.lifecost.app.net.CategoryDto
+import com.lifecost.app.net.ItemCategoryDto
+import com.lifecost.app.net.ItemCheckDto
+import com.lifecost.app.net.ItemDto
 import com.lifecost.app.net.TransactionDto
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -61,6 +67,47 @@ object Mappers {
         id = id, name = name, type = type, color = color, isDeleted = is_deleted,
         createdAt = created_at, updatedAt = updated_at,
         syncId = newSyncId("cat"),
+        pendingSync = pending,
+    )
+
+    // ---- Item Category ----
+    fun ItemCategoryEntity.toDto() = ItemCategoryDto(
+        id = id, name = name, icon = icon, color = color, is_deleted = isDeleted,
+        created_at = createdAt, updated_at = updatedAt,
+    )
+
+    fun ItemCategoryDto.toEntity(pending: Int = 0) = ItemCategoryEntity(
+        id = id, name = name, icon = icon, color = color, isDeleted = is_deleted,
+        createdAt = created_at, updatedAt = updated_at,
+        syncId = newSyncId("icat"),
+        pendingSync = pending,
+    )
+
+    // ---- Item ----
+    fun ItemEntity.toDto() = ItemDto(
+        id = id, sync_id = syncId, category_id = categoryId, name = name,
+        quantity = quantity, unit = unit, location = location,
+        expire_date = expireDate, threshold = threshold, note = note,
+        is_deleted = isDeleted, created_at = createdAt, updated_at = updatedAt,
+    )
+
+    fun ItemDto.toEntity(pending: Int = 0) = ItemEntity(
+        id = id, syncId = sync_id, categoryId = category_id, name = name,
+        quantity = quantity, unit = unit, location = location,
+        expireDate = expire_date, threshold = threshold, note = note,
+        isDeleted = is_deleted, createdAt = created_at, updatedAt = updated_at,
+        pendingSync = pending,
+    )
+
+    // ---- Item Check ----
+    fun ItemCheckEntity.toDto() = ItemCheckDto(
+        id = 0, sync_id = syncId, item_id = itemId, date = date,
+        quantity = quantity, note = note, created_at = createdAt,
+    )
+
+    fun ItemCheckDto.toEntity(pending: Int = 0) = ItemCheckEntity(
+        syncId = sync_id, itemId = item_id, date = date,
+        quantity = quantity, note = note, createdAt = created_at,
         pendingSync = pending,
     )
 }

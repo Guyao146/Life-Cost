@@ -62,6 +62,11 @@
   .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .sync-dot { font-size: 12px; color: var(--muted); }
   .empty { text-align: center; color: var(--muted); padding: 32px 0; }
+  .badge-expired { display:inline-block; padding:2px 8px; border-radius:10px; background:#fee2e2; color:#dc2626; font-size:12px; margin-right:6px; }
+  .badge-expiring { display:inline-block; padding:2px 8px; border-radius:10px; background:#fef3c7; color:#b45309; font-size:12px; margin-right:6px; }
+  .badge-low { display:inline-block; padding:2px 8px; border-radius:10px; background:#e0e7ff; color:#4f46e5; font-size:12px; margin-right:6px; }
+  .modal-mask { position:fixed; inset:0; background:rgba(15,23,42,.45); display:flex; align-items:center; justify-content:center; z-index:100; padding:20px; }
+  .modal-box { width:100%; max-width:380px; margin:0; }
 </style>
 </head>
 <body>
@@ -104,6 +109,7 @@
       <div class="tabs">
         <button :class="tab === 'list' && 'active'" @click="tab = 'list'">账单</button>
         <button :class="tab === 'stats' && 'active'" @click="tab = 'stats'; loadStats()">统计</button>
+        <button :class="tab === 'inv' && 'active'" @click="tab = 'inv'; loadInventory()">库存</button>
       </div>
 
       <!-- ============ 记账表单 ============ -->
@@ -219,6 +225,135 @@
                 <div class="tx-amount" x-text="fmt(a.balance)"></div>
               </div>
             </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 库存页 ============ -->
+      <template x-if="tab === 'inv'">
+        <div>
+          <div class="msg err" x-show="invMsg" x-text="invMsg"></div>
+
+          <!-- 提醒区：过期/临期/低库存 -->
+          <div class="card" x-show="invSummary.expired.length || invSummary.expiring.length || invSummary.lowStock.length">
+            <div class="title">库存提醒</div>
+            <div class="muted" x-show="invSummary.expired.length">
+              <span class="badge-expired">已过期</span>
+              <template x-for="i in invSummary.expired" :key="'e'+i.id">
+                <span x-text="i.name + '(' + i.quantity + i.unit + '，过期' + i.days + '天) '"></span>
+              </template>
+            </div>
+            <div class="muted" x-show="invSummary.expiring.length">
+              <span class="badge-expiring">临期</span>
+              <template x-for="i in invSummary.expiring" :key="'x'+i.id">
+                <span x-text="i.name + '(' + i.quantity + i.unit + '，剩' + i.days + '天) '"></span>
+              </template>
+            </div>
+            <div class="muted" x-show="invSummary.lowStock.length">
+              <span class="badge-low">低库存</span>
+              <template x-for="i in invSummary.lowStock" :key="'l'+i.id">
+                <span x-text="i.name + '(剩' + i.quantity + i.unit + ') '"></span>
+              </template>
+            </div>
+          </div>
+
+          <!-- 筛选 -->
+          <div class="filter-row">
+            <select x-model.number="invCategory" @change="loadInventory()">
+              <option :value="0">全部分类</option>
+              <template x-for="c in itemCategories" :key="c.id">
+                <option :value="c.id" x-text="c.icon + c.name"></option>
+              </template>
+            </select>
+          </div>
+
+          <!-- 物品列表 -->
+          <div class="card">
+            <div class="title" x-text="'物品清单 · 共 ' + invSummary.total + ' 种'"></div>
+            <div class="empty" x-show="invItems.length === 0">还没有物品，下方添加</div>
+            <template x-for="it in invItems" :key="it.id">
+              <div class="tx-item">
+                <div class="tx-icon" :style="'background:' + (it.category_color || '#64748b')" x-text="it.category_icon || '📦'"></div>
+                <div class="tx-main">
+                  <div class="name" x-text="it.name"></div>
+                  <div class="sub" x-text="[it.quantity + it.unit, it.location, it.category_name].filter(Boolean).join(' · ')"></div>
+                  <div class="sub" x-show="it.expire_date" x-text="'保质期至 ' + it.expire_date"></div>
+                  <div class="sub" style="color:#dc2626" x-show="it.expire_date && it.expire_date < todayStr()" x-text="'已过期！'"></div>
+                </div>
+                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="checkSheet = it; checkQty = it.quantity">盘点</button>
+                <button class="danger-ghost" @click="deleteItem(it.id)">删除</button>
+              </div>
+            </template>
+          </div>
+
+          <!-- 添加物品表单 -->
+          <div class="card">
+            <div class="title">添加物品</div>
+            <div class="row">
+              <div class="field" style="flex:2; min-width:140px;">
+                <label>物品名</label>
+                <input type="text" x-model="itemForm.name" placeholder="如：牛奶">
+              </div>
+              <div class="field" style="flex:1; min-width:120px;">
+                <label>分类</label>
+                <select x-model.number="itemFormCat">
+                  <option :value="0">请选择</option>
+                  <template x-for="c in itemCategories" :key="c.id">
+                    <option :value="c.id" x-text="c.icon + c.name"></option>
+                  </template>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field" style="flex:1; min-width:100px;">
+                <label>数量</label>
+                <input type="number" step="0.1" min="0" x-model.number="itemForm.quantity">
+              </div>
+              <div class="field" style="flex:1; min-width:80px;">
+                <label>单位</label>
+                <input type="text" x-model="itemForm.unit" placeholder="盒/瓶/块">
+              </div>
+              <div class="field" style="flex:1; min-width:120px;">
+                <label>存放位置</label>
+                <input type="text" x-model="itemForm.location" placeholder="冰箱/浴室">
+              </div>
+            </div>
+            <div class="row">
+              <div class="field" style="flex:1; min-width:140px;">
+                <label>保质期至（可选）</label>
+                <input type="date" x-model="itemForm.expire_date">
+              </div>
+              <div class="field" style="flex:1; min-width:100px;">
+                <label>低库存阈值（0=不提醒）</label>
+                <input type="number" step="0.1" min="0" x-model.number="itemForm.threshold">
+              </div>
+            </div>
+            <div class="field">
+              <label>备注（可选）</label>
+              <input type="text" x-model="itemForm.note" placeholder="规格、批次等">
+            </div>
+            <button class="btn-full" @click="addItem()" :disabled="itemForm.name.length === 0">添加到库存</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 盘点弹窗 ============ -->
+      <template x-if="checkSheet">
+        <div class="modal-mask" @click.self="checkSheet = null" x-cloak>
+          <div class="card modal-box">
+            <div class="title" x-text="'盘点：' + checkSheet.name">
+              盘点：
+            </div>
+            <div class="muted" x-text="'当前库存：' + checkSheet.quantity + checkSheet.unit + '（' + (checkSheet.location || '未填写位置') + '）'"></div>
+            <div class="field" style="margin-top:12px">
+              <label>实际数量</label>
+              <input type="number" step="0.1" min="0" x-model.number="checkQty">
+            </div>
+            <div class="muted" x-show="checkSheet.expire_date" x-text="'保质期至 ' + checkSheet.expire_date"></div>
+            <div style="display:flex; gap:8px; margin-top:8px">
+              <button class="ghost" @click="checkSheet = null">取消</button>
+              <button style="flex:1" @click="doCheck(checkSheet, checkQty)">确认盘点</button>
+            </div>
           </div>
         </div>
       </template>

@@ -4,6 +4,9 @@ import android.util.Log
 import com.lifecost.app.data.AccountDao
 import com.lifecost.app.data.AppDatabase
 import com.lifecost.app.data.CategoryDao
+import com.lifecost.app.data.ItemCategoryDao
+import com.lifecost.app.data.ItemCheckDao
+import com.lifecost.app.data.ItemDao
 import com.lifecost.app.data.TokenStore
 import com.lifecost.app.data.TransactionDao
 import com.lifecost.app.net.ApiService
@@ -27,6 +30,9 @@ class SyncEngine(
     private val txDao: TransactionDao = db.transactionDao()
     private val accountDao: AccountDao = db.accountDao()
     private val categoryDao: CategoryDao = db.categoryDao()
+    private val itemCategoryDao: ItemCategoryDao = db.itemCategoryDao()
+    private val itemDao: ItemDao = db.itemDao()
+    private val itemCheckDao: ItemCheckDao = db.itemCheckDao()
     private val auth: String get() = "Bearer " + tokenStore.token
 
     sealed class SyncResult {
@@ -40,7 +46,14 @@ class SyncEngine(
             pushPending()
             val resp = api.fullSync(auth)
             val data = resp.data ?: return SyncResult.Failure("服务器返回为空")
-            mergeFromServer(data.accounts.map { it.toEntity() }, data.categories.map { it.toEntity() }, data.transactions.map { it.toEntity() })
+            mergeFromServer(
+                data.accounts.map { it.toEntity() },
+                data.categories.map { it.toEntity() },
+                data.transactions.map { it.toEntity() },
+                data.itemCategories.map { it.toEntity() },
+                data.items.map { it.toEntity() },
+                data.itemChecks.map { it.toEntity() },
+            )
             tokenStore.lastSyncTime = data.server_time
             SyncResult.Success(pulled = data.transactions.size, pushed = 0)
         } catch (e: Exception) {
@@ -58,13 +71,17 @@ class SyncEngine(
             val data = pullResp.data ?: return SyncResult.Failure("服务器返回为空")
 
             var pulled = 0
-            if (data.accounts.isNotEmpty() || data.categories.isNotEmpty() || data.transactions.isNotEmpty()) {
+            if (data.accounts.isNotEmpty() || data.categories.isNotEmpty() || data.transactions.isNotEmpty()
+                || data.itemCategories.isNotEmpty() || data.items.isNotEmpty() || data.itemChecks.isNotEmpty()) {
                 mergeFromServer(
                     data.accounts.map { it.toEntity() },
                     data.categories.map { it.toEntity() },
                     data.transactions.map { it.toEntity() },
+                    data.itemCategories.map { it.toEntity() },
+                    data.items.map { it.toEntity() },
+                    data.itemChecks.map { it.toEntity() },
                 )
-                pulled = data.transactions.size
+                pulled = data.transactions.size + data.items.size
             }
 
             // 拉取后可能有新的待推送项（LWW 输掉的部分已保留 pending），再推一次
@@ -82,7 +99,11 @@ class SyncEngine(
         val pendingTxs = txDao.getPending()
         val pendingAccounts = accountDao.getPending()
         val pendingCategories = categoryDao.getPending()
-        if (pendingTxs.isEmpty() && pendingAccounts.isEmpty() && pendingCategories.isEmpty()) return
+        val pendingItemCats = itemCategoryDao.getPending()
+        val pendingItems = itemDao.getPending()
+        val pendingChecks = itemCheckDao.getPending()
+        if (pendingTxs.isEmpty() && pendingAccounts.isEmpty() && pendingCategories.isEmpty()
+            && pendingItemCats.isEmpty() && pendingItems.isEmpty() && pendingChecks.isEmpty()) return
 
         val resp = api.push(
             auth,
@@ -90,12 +111,18 @@ class SyncEngine(
                 transactions = pendingTxs.map { it.toDto() },
                 accounts = pendingAccounts.map { it.toDto() },
                 categories = pendingCategories.map { it.toDto() },
+                itemCategories = pendingItemCats.map { it.toDto() },
+                items = pendingItems.map { it.toDto() },
+                itemChecks = pendingChecks.map { it.toDto() },
             ),
         )
         resp.data ?: return
         txDao.clearPending()
         accountDao.clearPending()
         categoryDao.clearPending()
+        itemCategoryDao.clearPending()
+        itemDao.clearPending()
+        itemCheckDao.clearPending()
     }
 
     /**
@@ -106,6 +133,9 @@ class SyncEngine(
         accounts: List<com.lifecost.app.data.AccountEntity>,
         categories: List<com.lifecost.app.data.CategoryEntity>,
         transactions: List<com.lifecost.app.data.TransactionEntity>,
+        itemCategories: List<com.lifecost.app.data.ItemCategoryEntity>,
+        items: List<com.lifecost.app.data.ItemEntity>,
+        itemChecks: List<com.lifecost.app.data.ItemCheckEntity>,
     ) {
         // ---- 账户 ----
         for (server in accounts) {
@@ -134,6 +164,19 @@ class SyncEngine(
             if (match != null) categoryDao.insert(match.copy(pendingSync = 0))
         }
 
+        // ---- 物品分类 ----
+        for (server in itemCategories) {
+            val local = itemCategoryDao.getAll().find { it.id == server.id }
+            if (local == null || server.updatedAt > local.updatedAt) {
+                itemCategoryDao.insert(server.copy(pendingSync = 0))
+            }
+        }
+        val serverActiveItemCats = itemCategories.filter { it.isDeleted == 0 }
+        for (localPending in itemCategoryDao.getPending().filter { it.id < 0 }) {
+            val match = serverActiveItemCats.find { it.name == localPending.name }
+            if (match != null) itemCategoryDao.insert(match.copy(pendingSync = 0))
+        }
+
         // ---- 交易 ----
         for (server in transactions) {
             val local = txDao.getBySyncId(server.syncId)
@@ -144,6 +187,24 @@ class SyncEngine(
                 txDao.upsertAll(listOf(server.copy(localId = local.localId, pendingSync = 0)))
             }
             // else: 本地版本更新或相同 → 保留本地（本地 pending 的会被推送）
+        }
+
+        // ---- 物品 ----
+        for (server in items) {
+            val local = itemDao.getBySyncId(server.syncId)
+            if (local == null) {
+                itemDao.upsertAll(listOf(server.copy(localId = 0, pendingSync = 0)))
+            } else if (server.updatedAt > local.updatedAt || (server.isDeleted == 1 && local.pendingSync == 0)) {
+                itemDao.upsertAll(listOf(server.copy(localId = local.localId, pendingSync = 0)))
+            }
+        }
+
+        // ---- 盘点记录（insert-only：仅按 syncId 去重，无 LWW） ----
+        for (server in itemChecks) {
+            val exists = itemCheckDao.getByItem(server.itemId).any { it.syncId == server.syncId }
+            if (!exists) {
+                itemCheckDao.insert(server.copy(localId = 0, pendingSync = 0))
+            }
         }
     }
 

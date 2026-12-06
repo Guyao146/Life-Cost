@@ -78,7 +78,42 @@ interface ApiService {
         @Query("end") end: String,
         @Query("type") type: String = "expense",
     ): ApiEnvelope<List<CategoryStatDto>>
+
+    // 物品分类（本地优先，分类列表以本地为准；新分类提交走离线队列）
+    @GET("api/item-categories")
+    suspend fun itemCategories(@Header("Authorization") auth: String): ApiEnvelope<List<ItemCategoryDto>>
+
+    // 物品（在线模式直连服务器操作，离线模式走本地库）
+    @GET("api/items")
+    suspend fun items(
+        @Header("Authorization") auth: String,
+        @Query("category_id") categoryId: Int = 0,
+    ): ApiEnvelope<List<ItemDto>>
+
+    @POST("api/items")
+    suspend fun createItem(@Header("Authorization") auth: String, @Body body: ItemDto): ApiEnvelope<IdData>
+
+    @DELETE("api/items/{id}")
+    suspend fun deleteItem(@Header("Authorization") auth: String, @Path("id") id: Int): ApiEnvelope<Unit>
+
+    @POST("api/items/{id}/check")
+    suspend fun checkItem(
+        @Header("Authorization") auth: String,
+        @Path("id") id: Int,
+        @Body body: ItemCheckDto,
+    ): ApiEnvelope<IdData>
+
+    @GET("api/inventory/summary")
+    suspend fun inventorySummary(@Header("Authorization") auth: String): ApiEnvelope<InventorySummaryDto>
 }
+
+@Serializable
+data class InventorySummaryDto(
+    val total: Int = 0,
+    val expired: List<ItemDto> = emptyList(),
+    val expiring: List<ItemDto> = emptyList(),
+    val lowStock: List<ItemDto> = emptyList(),
+)
 
 @Serializable
 data class IdData(val id: Int = 0, val duplicated: Boolean = false)

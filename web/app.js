@@ -17,6 +17,12 @@ function monthEnd(month) {
   return `${month}-${String(last).padStart(2, '0')}`;
 }
 
+function todayStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function app() {
   return {
     token: localStorage.getItem('lifecost_token') || '',
@@ -30,6 +36,7 @@ function app() {
     // ---- 数据 ----
     accounts: [],
     categories: [],
+    itemCategories: [],
     transactions: [],
     summary: { income: 0, expense: 0, net: 0, count: 0 },
     // ---- 页面状态 ----
@@ -45,6 +52,18 @@ function app() {
     // ---- 同步 ----
     syncing: false,
     syncLabel: '已同步',
+
+    // ---- 库存 ----
+    invTab: 'list',          // list | check
+    invCategory: 0,
+    invItems: [],
+    invSummary: { total: 0, expired: [], expiring: [], lowStock: [] },
+    invMsg: '',
+    checkSheet: null,        // 当前盘点的物品对象
+    checkQty: '',           // 盘点输入数量
+    itemFormCat: 0,         // 添加物品的分类
+    editItem: null,          // 当前编辑的物品对象
+    itemForm: { name: '', quantity: 1, unit: '个', location: '', expire_date: '', threshold: 0, note: '' },
 
     async init() {
       // 读取服务器注册开关（失败时默认视为开放，不影响登录）
@@ -62,6 +81,7 @@ function app() {
     },
     pct(v, total) { return total > 0 ? ((v / total) * 100).toFixed(1) + '%' : '0%'; },
     barPct(v, total) { return total > 0 ? Math.min(100, (v / total) * 100) : 0; },
+    todayStr,
     get expenseTotal() { return this.catStats.reduce((s, c) => s + c.total, 0); },
     get filterMonthLabel() { return this.filter.month || '全部'; },
 
@@ -115,6 +135,7 @@ function app() {
         const data = await this.api('/api/sync', { method: 'POST', body: '{}' });
         this.accounts = data.accounts || [];
         this.categories = data.categories || [];
+        this.itemCategories = data.itemCategories || [];
         if (!this.form.account_id && this.accounts.length) this.form.account_id = this.accounts[0].id;
         if (!this.form.category_id) {
           const first = this.categories.find((c) => c.type === 'expense');
@@ -207,6 +228,80 @@ function app() {
         this.catStats = cats;
       } catch (e) {
         console.error(e);
+      }
+    },
+
+    // ==================== 库存 ====================
+    async loadInventory() {
+      try {
+        const [summary, items] = await Promise.all([
+          this.api('/api/inventory/summary'),
+          this.api('/api/items' + (this.invCategory ? '?category_id=' + this.invCategory : '')),
+        ]);
+        this.invSummary = summary;
+        this.invItems = items;
+      } catch (e) {
+        this.invMsg = e.message;
+      }
+    },
+
+    async addItem() {
+      this.invMsg = '';
+      const f = this.itemForm;
+      const catId = this.itemFormCat;
+      if (!f.name.trim()) { this.invMsg = '请填写物品名'; return; }
+      if (!catId) { this.invMsg = '请选择分类'; return; }
+      if (f.quantity === '' || Number(f.quantity) < 0) { this.invMsg = '数量不能为负'; return; }
+      try {
+        await this.api('/api/items', {
+          method: 'POST',
+          body: JSON.stringify({
+            sync_id: 'web-item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+            category_id: catId,
+            name: f.name.trim(),
+            quantity: Number(f.quantity) || 0,
+            unit: f.unit || '个',
+            location: f.location,
+            expire_date: f.expire_date || null,
+            threshold: Number(f.threshold) || 0,
+            note: f.note,
+          }),
+        });
+        this.itemForm = { name: '', quantity: 1, unit: '个', location: '', expire_date: '', threshold: 0, note: '' };
+        await this.loadInventory();
+        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      } catch (e) {
+        this.invMsg = e.message;
+      }
+    },
+
+    async deleteItem(id) {
+      if (!confirm('确定删除这个物品？历史盘点记录会保留。')) return;
+      try {
+        await this.api('/api/items/' + id, { method: 'DELETE' });
+        await this.loadInventory();
+      } catch (e) {
+        this.invMsg = e.message;
+      }
+    },
+
+    async doCheck(item, quantity) {
+      this.invMsg = '';
+      if (quantity === '' || Number(quantity) < 0) { this.invMsg = '数量不能为负'; return; }
+      try {
+        await this.api('/api/items/' + item.id + '/check', {
+          method: 'POST',
+          body: JSON.stringify({
+            sync_id: 'web-chk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+            quantity: Number(quantity) || 0,
+            date: item.expire_date || new Date().toISOString().slice(0, 10),
+          }),
+        });
+        this.checkSheet = null;
+        await this.loadInventory();
+        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      } catch (e) {
+        this.invMsg = e.message;
       }
     },
   };
