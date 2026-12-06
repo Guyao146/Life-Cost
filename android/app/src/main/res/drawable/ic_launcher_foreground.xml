@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- ¥ 符号，白色，居中（自适应图标安全区 66x66 内） -->
+    <group android:translateX="27" android:translateY="27">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M27,4 L27,4 M20,10 C20,10 24,18 27,26 C30,18 34,10 34,10 M21.5,13.5 L32.5,13.5 M21.5,18.5 L32.5,18.5 M27,26 L27,44 M22,33 L32,33 M22,38 L32,38"
+            android:strokeWidth="4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:fillAlpha="0" />
+    </group>
+</vector>

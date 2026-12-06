@@ -1,0 +1,19 @@
+# Node
+node_modules/
+backend/data/
+
+# Android 构建产物
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/keystore.properties
+.gradle/
+
+# keystore 不入库（已备份到 Secrets；本地文件勿删！）
+android/lifecost-release.keystore
+
+# IDE
+.idea/
+*.iml
+.vscode/

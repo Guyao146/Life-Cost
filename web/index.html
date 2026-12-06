@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LifeCost · 记账</title>
+<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
+<style>
+  :root { --primary: #4f46e5; --bg: #f1f5f9; --card: #ffffff; --text: #0f172a; --muted: #64748b; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  [x-cloak] { display: none !important; }
+  .container { max-width: 720px; margin: 0 auto; padding: 16px; }
+  .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .title { font-size: 20px; font-weight: 700; margin-bottom: 12px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .stat { flex: 1; min-width: 100px; }
+  .stat .label { font-size: 12px; color: var(--muted); }
+  .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .income { color: #16a34a; } .expense { color: #dc2626; }
+  input, select { width: 100%; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 15px; background: #fff; }
+  input:focus, select:focus { outline: 2px solid var(--primary); border-color: transparent; }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  button { padding: 10px 18px; border: none; border-radius: 8px; font-size: 15px; cursor: pointer; background: var(--primary); color: #fff; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.ghost { background: #eef2ff; color: var(--primary); }
+  button.danger-ghost { background: #fef2f2; color: #dc2626; padding: 6px 10px; font-size: 13px; }
+  .btn-full { width: 100%; padding: 12px; }
+  .type-tabs { display: flex; gap: 0; margin-bottom: 12px; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0; }
+  .type-tabs button { flex: 1; border-radius: 0; background: #fff; color: var(--muted); }
+  .type-tabs button.active-expense { background: #dc2626; color: #fff; }
+  .type-tabs button.active-income { background: #16a34a; color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 8px 14px; border-radius: 20px; border: 1px solid #e2e8f0; background: #fff; cursor: pointer; font-size: 14px; color: var(--text); }
+  .chip.active { border-color: var(--primary); background: #eef2ff; color: var(--primary); font-weight: 600; }
+  .tx-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
+  .tx-item:last-child { border-bottom: none; }
+  .tx-icon { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff; flex-shrink: 0; }
+  .tx-main { flex: 1; min-width: 0; }
+  .tx-main .name { font-weight: 600; }
+  .tx-main .sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tx-amount { font-weight: 700; font-size: 16px; }
+  .cat-bar { height: 10px; border-radius: 5px; background: #e2e8f0; overflow: hidden; margin-top: 4px; }
+  .cat-bar > div { height: 100%; border-radius: 5px; }
+  .cat-row { margin-bottom: 12px; }
+  .cat-row .head { display: flex; justify-content: space-between; font-size: 14px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .tabs { display: flex; border-bottom: 1px solid #e2e8f0; margin-bottom: 16px; }
+  .tabs button { background: none; color: var(--muted); border-radius: 0; border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+  .filter-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .filter-row select, .filter-row input { width: auto; flex: 1; min-width: 120px; }
+  .login-box { max-width: 360px; margin: 12vh auto; }
+  .login-box h1 { text-align: center; margin-bottom: 8px; font-size: 26px; }
+  .login-box .sub { text-align: center; color: var(--muted); margin-bottom: 24px; }
+  .switch-auth { text-align: center; margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .switch-auth a { color: var(--primary); cursor: pointer; }
+  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 14px; }
+  .msg.err { background: #fef2f2; color: #dc2626; }
+  .msg.ok { background: #f0fdf4; color: #16a34a; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .sync-dot { font-size: 12px; color: var(--muted); }
+  .empty { text-align: center; color: var(--muted); padding: 32px 0; }
+</style>
+</head>
+<body>
+<div x-data="app()" x-init="init()" x-cloak>
+
+  <!-- ============ 登录/注册 ============ -->
+  <template x-if="!token">
+    <div class="login-box card">
+      <h1>💰 LifeCost</h1>
+      <p class="sub" x-text="authMode === 'login' ? '登录你的私人账本' : '创建你的私人账本'"></p>
+      <div class="msg err" x-show="authMsg" x-text="authMsg"></div>
+      <div class="field">
+        <label>邮箱</label>
+        <input type="email" x-model="authEmail" placeholder="you@example.com" @keydown.enter="submitAuth()">
+      </div>
+      <div class="field">
+        <label>密码（注册需至少 6 位）</label>
+        <input type="password" x-model="authPassword" placeholder="••••••" @keydown.enter="submitAuth()">
+      </div>
+      <button class="btn-full" @click="submitAuth()" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
+      <p class="switch-auth">
+        <span x-show="authMode === 'login'">还没有账号？<a @click="authMode='register'; authMsg=''">立即注册</a></span>
+        <span x-show="authMode === 'register'">已有账号？<a @click="authMode='login'; authMsg=''">去登录</a></span>
+      </p>
+    </div>
+  </template>
+
+  <!-- ============ 主界面 ============ -->
+  <template x-if="token">
+    <div class="container">
+      <div class="topbar">
+        <h2 style="font-size:22px;">💰 LifeCost</h2>
+        <div style="display:flex; align-items:center; gap:12px;">
+          <span class="sync-dot" x-text="syncLabel"></span>
+          <button class="ghost" style="padding:8px 14px;" @click="fullSync()" :disabled="syncing" x-text="syncing ? '同步中…' : '刷新'"></button>
+          <button class="ghost" style="padding:8px 14px;" @click="logout()">退出</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button :class="tab === 'list' && 'active'" @click="tab = 'list'">账单</button>
+        <button :class="tab === 'stats' && 'active'" @click="tab = 'stats'; loadStats()">统计</button>
+      </div>
+
+      <!-- ============ 记账表单 ============ -->
+      <div class="card">
+        <div class="type-tabs">
+          <button :class="form.type === 'expense' && 'active-expense'" @click="form.type = 'expense'">支出</button>
+          <button :class="form.type === 'income' && 'active-income'" @click="form.type = 'income'">收入</button>
+        </div>
+        <div class="chips" style="margin-bottom:12px;">
+          <template x-for="c in categories.filter(c => c.type === form.type)" :key="c.id">
+            <button class="chip" :class="form.category_id === c.id && 'active'" @click="form.category_id = c.id" x-text="c.name"></button>
+          </template>
+        </div>
+        <div class="row">
+          <div class="field" style="flex:2; min-width:140px;">
+            <label>金额</label>
+            <input type="number" step="0.01" min="0" x-model.number="form.amount" placeholder="0.00" @keydown.enter="addTransaction()">
+          </div>
+          <div class="field" style="flex:1; min-width:110px;">
+            <label>账户</label>
+            <select x-model.number="form.account_id">
+              <template x-for="a in accounts" :key="a.id">
+                <option :value="a.id" x-text="a.name"></option>
+              </template>
+            </select>
+          </div>
+          <div class="field" style="flex:1; min-width:130px;">
+            <label>日期</label>
+            <input type="date" x-model="form.date">
+          </div>
+        </div>
+        <div class="field">
+          <label>备注（可选）</label>
+          <input type="text" x-model="form.description" placeholder="例：午饭" @keydown.enter="addTransaction()">
+        </div>
+        <div class="msg err" x-show="formMsg" x-text="formMsg"></div>
+        <button class="btn-full" @click="addTransaction()" :disabled="saving" x-text="saving ? '保存中…' : '记一笔'"></button>
+      </div>
+
+      <!-- ============ 账单页 ============ -->
+      <template x-if="tab === 'list'">
+        <div>
+          <div class="card">
+            <div class="row">
+              <div class="stat"><div class="label">收入（本月）</div><div class="value income" x-text="'+' + fmt(summary.income)"></div></div>
+              <div class="stat"><div class="label">支出（本月）</div><div class="value expense" x-text="'-' + fmt(summary.expense)"></div></div>
+              <div class="stat"><div class="label">净收入</div><div class="value" x-text="fmt(summary.net)"></div></div>
+            </div>
+          </div>
+
+          <div class="filter-row">
+            <select x-model.number="filter.account_id" @change="loadTransactions()">
+              <option :value="0">全部账户</option>
+              <template x-for="a in accounts" :key="a.id">
+                <option :value="a.id" x-text="a.name"></option>
+              </template>
+            </select>
+            <input type="month" x-model="filter.month" @change="loadTransactions()">
+          </div>
+
+          <div class="card">
+            <div class="title" x-text="filterMonthLabel + ' 明细'"></div>
+            <div class="empty" x-show="transactions.length === 0">本月还没有记录，先记一笔吧 ↑</div>
+            <template x-for="t in transactions" :key="t.id">
+              <div class="tx-item">
+                <div class="tx-icon" :style="'background:' + t.category_color" x-text="t.category_name.slice(0, 2)"></div>
+                <div class="tx-main">
+                  <div class="name" x-text="t.category_name"></div>
+                  <div class="sub" x-text="[t.date, t.account_name, t.description].filter(Boolean).join(' · ')"></div>
+                </div>
+                <div class="tx-amount" :class="t.type" x-text="(t.type === 'income' ? '+' : '-') + fmt(t.amount)"></div>
+                <button class="danger-ghost" @click="deleteTransaction(t.id)">删除</button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 统计页 ============ -->
+      <template x-if="tab === 'stats'">
+        <div>
+          <div class="card">
+            <div class="row">
+              <div class="stat"><div class="label">收入</div><div class="value income" x-text="'+' + fmt(statsSummary.income)"></div></div>
+              <div class="stat"><div class="label">支出</div><div class="value expense" x-text="'-' + fmt(statsSummary.expense)"></div></div>
+              <div class="stat"><div class="label">结余</div><div class="value" x-text="fmt(statsSummary.net)"></div></div>
+            </div>
+          </div>
+
+          <div class="filter-row">
+            <input type="month" x-model="statsMonth" @change="loadStats()">
+          </div>
+
+          <div class="card">
+            <div class="title">支出分类</div>
+            <div class="empty" x-show="catStats.length === 0">暂无支出数据</div>
+            <template x-for="s in catStats" :key="s.id">
+              <div class="cat-row">
+                <div class="head">
+                  <span x-text="s.name"></span>
+                  <span><b x-text="fmt(s.total)"></b> <span class="muted" x-text="pct(s.total, expenseTotal)"></span></span>
+                </div>
+                <div class="cat-bar"><div :style="'width:' + barPct(s.total, expenseTotal) + '%; background:' + s.color"></div></div>
+              </div>
+            </template>
+          </div>
+
+          <div class="card">
+            <div class="title">账户余额</div>
+            <template x-for="a in accounts" :key="a.id">
+              <div class="tx-item">
+                <div class="tx-main"><div class="name" x-text="a.name"></div><div class="sub" x-text="a.type"></div></div>
+                <div class="tx-amount" x-text="fmt(a.balance)"></div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

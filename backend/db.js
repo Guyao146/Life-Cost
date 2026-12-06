@@ -1,0 +1,113 @@
+// db.js - SQLite 数据库层（Node 24 内置 node:sqlite，零原生依赖）
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DATA_DIR = path.join(__dirname, 'data');
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'lifecost.db'));
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+function nowISO() {
+  return new Date().toISOString();
+}
+
+function initSchema() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT UNIQUE NOT NULL,
+      password TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      type TEXT DEFAULT 'cash',
+      initial_balance REAL DEFAULT 0,
+      is_deleted INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      color TEXT DEFAULT '#64748b',
+      is_deleted INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, name, type)
+    );
+
+    CREATE TABLE IF NOT EXISTS transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      sync_id TEXT UNIQUE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      category_id INTEGER NOT NULL REFERENCES categories(id),
+      type TEXT NOT NULL,
+      amount REAL NOT NULL,
+      description TEXT DEFAULT '',
+      date TEXT NOT NULL,
+      is_deleted INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
+    CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
+  `);
+}
+
+// 注册时创建默认账户和分类
+const DEFAULT_ACCOUNTS = [
+  { name: '现金', type: 'cash' },
+  { name: '微信', type: 'wechat' },
+  { name: '支付宝', type: 'alipay' },
+  { name: '银行卡', type: 'card' },
+];
+
+const DEFAULT_CATEGORIES = [
+  { name: '餐饮', type: 'expense', color: '#f97316' },
+  { name: '交通', type: 'expense', color: '#3b82f6' },
+  { name: '购物', type: 'expense', color: '#ec4899' },
+  { name: '娱乐', type: 'expense', color: '#a855f7' },
+  { name: '医疗', type: 'expense', color: '#ef4444' },
+  { name: '住房', type: 'expense', color: '#14b8a6' },
+  { name: '水电', type: 'expense', color: '#06b6d4' },
+  { name: '通讯', type: 'expense', color: '#8b5cf6' },
+  { name: '教育', type: 'expense', color: '#eab308' },
+  { name: '其他支出', type: 'expense', color: '#64748b' },
+  { name: '工资', type: 'income', color: '#22c55e' },
+  { name: '奖金', type: 'income', color: '#10b981' },
+  { name: '红包', type: 'income', color: '#f43f5e' },
+  { name: '投资', type: 'income', color: '#0ea5e9' },
+  { name: '兼职', type: 'income', color: '#84cc16' },
+  { name: '其他收入', type: 'income', color: '#64748b' },
+];
+
+function ensureUserDefaults(userId) {
+  const ts = nowISO();
+  const insertAccount = db.prepare(
+    'INSERT OR IGNORE INTO accounts (user_id, name, type, initial_balance, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)'
+  );
+  for (const a of DEFAULT_ACCOUNTS) insertAccount.run(userId, a.name, a.type, ts, ts);
+
+  const insertCategory = db.prepare(
+    'INSERT OR IGNORE INTO categories (user_id, name, type, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  for (const c of DEFAULT_CATEGORIES) insertCategory.run(userId, c.name, c.type, c.color, ts, ts);
+}
+
+initSchema();
+
+module.exports = { db, nowISO, ensureUserDefaults };

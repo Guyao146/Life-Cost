@@ -1,0 +1,127 @@
+package com.lifecost.app.net
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
+import retrofit2.http.Query
+import java.util.concurrent.TimeUnit
+
+interface ApiService {
+    // 认证（无需 token）
+    @POST("api/auth/register")
+    suspend fun register(@Body body: AuthRequest): ApiEnvelope<AuthData>
+
+    @POST("api/auth/login")
+    suspend fun login(@Body body: AuthRequest): ApiEnvelope<AuthData>
+
+    // 同步
+    @POST("api/sync")
+    suspend fun fullSync(@Header("Authorization") auth: String): ApiEnvelope<SyncData>
+
+    @POST("api/sync/pull")
+    suspend fun pull(@Header("Authorization") auth: String, @Body body: PullRequest): ApiEnvelope<SyncData>
+
+    @POST("api/sync/push")
+    suspend fun push(@Header("Authorization") auth: String, @Body body: PushRequest): ApiEnvelope<PushResult>
+
+    // 账户/分类（在线模式直连服务器操作）
+    @GET("api/accounts")
+    suspend fun accounts(@Header("Authorization") auth: String): ApiEnvelope<List<AccountDto>>
+
+    @GET("api/categories")
+    suspend fun categories(@Header("Authorization") auth: String): ApiEnvelope<List<CategoryDto>>
+
+    @POST("api/accounts")
+    suspend fun createAccount(@Header("Authorization") auth: String, @Body body: AccountDto): ApiEnvelope<IdData>
+
+    @POST("api/categories")
+    suspend fun createCategory(@Header("Authorization") auth: String, @Body body: CategoryDto): ApiEnvelope<IdData>
+
+    // 交易（在线模式直连服务器操作）
+    @GET("api/transactions")
+    suspend fun transactions(
+        @Header("Authorization") auth: String,
+        @Query("start") start: String? = null,
+        @Query("end") end: String? = null,
+        @Query("account_id") accountId: Int = 0,
+        @Query("type") type: String? = null,
+    ): ApiEnvelope<TxListData>
+
+    @POST("api/transactions")
+    suspend fun createTransaction(@Header("Authorization") auth: String, @Body body: TxUpsert): ApiEnvelope<IdData>
+
+    @DELETE("api/transactions/{id}")
+    suspend fun deleteTransaction(@Header("Authorization") auth: String, @Path("id") id: Int): ApiEnvelope<Unit>
+
+    // 统计（在线模式直连）
+    @GET("api/stats/summary")
+    suspend fun statsSummary(
+        @Header("Authorization") auth: String,
+        @Query("start") start: String,
+        @Query("end") end: String,
+    ): ApiEnvelope<SummaryData>
+
+    @GET("api/stats/by-category")
+    suspend fun statsByCategory(
+        @Header("Authorization") auth: String,
+        @Query("start") start: String,
+        @Query("end") end: String,
+        @Query("type") type: String = "expense",
+    ): ApiEnvelope<List<CategoryStatDto>>
+}
+
+@Serializable
+data class IdData(val id: Int = 0, val duplicated: Boolean = false)
+
+@Serializable
+data class TxListData(val list: List<TransactionDto> = emptyList(), val total: Int = 0)
+
+@Serializable
+data class SummaryData(val income: Double = 0.0, val expense: Double = 0.0, val net: Double = 0.0, val count: Int = 0)
+
+@Serializable
+data class CategoryStatDto(
+    val id: Int = 0,
+    val name: String = "",
+    val color: String = "#64748b",
+    val total: Double = 0.0,
+    val count: Int = 0,
+)
+
+object ApiFactory {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+    }
+
+    fun create(baseUrl: String, tokenProvider: () -> String): ApiService {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("Authorization", "Bearer " + tokenProvider())
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+
+        return Retrofit.Builder()
+            .baseUrl(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ApiService::class.java)
+    }
+}

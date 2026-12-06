@@ -1,0 +1,8 @@
+# 忽略构建产物和本地敏感配置
+build/
+.gradle/
+local.properties
+keystore.properties
+
+# keystore 保留在本地但不要提交到公开仓库（个人私有仓库可提交）
+# lifecost-release.keystore
