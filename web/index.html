@@ -6,91 +6,497 @@
 <title>LifeCost · 记账</title>
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
 <style>
-  :root { --primary: #4f46e5; --bg: #f1f5f9; --card: #ffffff; --text: #0f172a; --muted: #64748b; }
+  /* ==================== 设计规范 Token ==================== */
+  :root {
+    /* 色彩：明暗两套同构 */
+    --page: #ffffff;
+    --surface: #f7f7f8;
+    --surface-soft: #eff0f3;
+    --surface-high: #ffffff;
+    --text: #1a1a1e;
+    --text-soft: #4a4a52;
+    --muted: #8b8b95;
+    --heading: #14141a;
+    --accent: #b84d66;
+    --accent-strong: #a03f57;
+    --accent-soft: rgba(184, 77, 102, 0.10);
+    --accent-line: rgba(184, 77, 102, 0.35);
+    --border: rgba(20, 20, 30, 0.08);
+    --shadow: 0 1px 3px rgba(20, 20, 30, 0.06), 0 4px 12px rgba(20, 20, 30, 0.04);
+    --shadow-hover: 0 4px 12px rgba(20, 20, 30, 0.08), 0 8px 24px rgba(184, 77, 102, 0.08);
+    /* 动效 */
+    --motion-fast: 160ms;
+    --motion-enter: 320ms;
+    --ease-out: cubic-bezier(.22, 1, .36, 1);
+    /* 圆角：面板 12px、控件 8px、芯片全圆 */
+    --r-panel: 12px;
+    --r-control: 8px;
+    --r-pill: 999px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #1b1b1f;
+      --surface: #171719;
+      --surface-soft: #1f1f23;
+      --surface-high: #242428;
+      --text: #e8e8ee;
+      --text-soft: #b0b0b8;
+      --muted: #74747e;
+      --heading: #f0f0f4;
+      --accent: #ef9aab;
+      --accent-strong: #f4b3c3;
+      --accent-soft: rgba(239, 154, 171, 0.12);
+      --accent-line: rgba(239, 154, 171, 0.30);
+      --border: rgba(255, 255, 255, 0.08);
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.2);
+      --shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(239, 154, 171, 0.06);
+    }
+  }
+
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--page);
+    color: var(--text);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
   [x-cloak] { display: none !important; }
+
+  /* ==================== 入场动画 ==================== */
+  .fade-up {
+    animation: fadeUp var(--motion-enter) var(--ease-out) both;
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ==================== 登录页：桌面左右分栏 ==================== */
+  .login-wrap {
+    display: flex;
+    min-height: 100vh;
+    position: relative;
+  }
+  /* 左侧品牌面板：全页唯一重色块 */
+  .brand-panel {
+    flex: 1;
+    background: linear-gradient(150deg, #b84d66 0%, #7c3aed 100%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 64px;
+    position: relative;
+    overflow: hidden;
+  }
+  .brand-panel::after {
+    /* 超大樱花装饰，opacity 0.12 */
+    content: "🌸";
+    position: absolute;
+    right: -40px;
+    bottom: -60px;
+    font-size: 280px;
+    opacity: 0.12;
+    line-height: 1;
+    pointer-events: none;
+  }
+  .brand-inner { position: relative; z-index: 1; max-width: 340px; }
+  .brand-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(10px);
+    border-radius: var(--r-pill);
+    padding: 8px 18px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .brand-title {
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1.2;
+    margin-top: 24px;
+  }
+  .brand-tagline {
+    font-size: 16px;
+    opacity: 0.85;
+    margin-top: 12px;
+    line-height: 1.7;
+  }
+  .brand-features {
+    list-style: none;
+    margin-top: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .brand-features li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    opacity: 0.92;
+  }
+  .brand-features .fi {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.18);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+  }
+  /* 右侧表单面板 */
+  .login-form {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 48px 32px;
+  }
+  .login-box { width: 100%; max-width: 340px; }
+  .login-box h1 {
+    text-align: center;
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--heading);
+  }
+  .login-box .sub {
+    text-align: center;
+    color: var(--muted);
+    margin: 8px 0 32px;
+    font-size: 14px;
+  }
+
+  /* ==================== 窄屏：隐藏渐变面板，紧凑品牌行 ==================== */
+  @media (max-width: 899px) {
+    .brand-panel { display: none; }
+    .login-wrap { display: block; }
+    .login-form { padding: 56px 24px; }
+    .login-box::before {
+      content: "💰 LifeCost";
+      display: block;
+      text-align: center;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--heading);
+      margin-bottom: 8px;
+    }
+  }
+
+  /* ==================== 通用组件 ==================== */
   .container { max-width: 720px; margin: 0 auto; padding: 16px; }
-  .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-  .title { font-size: 20px; font-weight: 700; margin-bottom: 12px; }
+
+  .card {
+    background: var(--surface-high);
+    border-radius: var(--r-panel);
+    padding: 20px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow);
+    transition: box-shadow var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+  }
+  .card.hoverable:hover {
+    box-shadow: var(--shadow-hover);
+    transform: translateY(-2px);
+  }
+
+  .title { font-size: 18px; font-weight: 700; color: var(--heading); margin-bottom: 12px; }
+
   .row { display: flex; gap: 12px; flex-wrap: wrap; }
   .stat { flex: 1; min-width: 100px; }
   .stat .label { font-size: 12px; color: var(--muted); }
-  .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
-  .income { color: #16a34a; } .expense { color: #dc2626; }
-  input, select { width: 100%; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 15px; background: #fff; }
-  input:focus, select:focus { outline: 2px solid var(--primary); border-color: transparent; }
-  .field { margin-bottom: 10px; }
-  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-  button { padding: 10px 18px; border: none; border-radius: 8px; font-size: 15px; cursor: pointer; background: var(--primary); color: #fff; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  button.ghost { background: #eef2ff; color: var(--primary); }
-  button.danger-ghost { background: #fef2f2; color: #dc2626; padding: 6px 10px; font-size: 13px; }
+  .stat .value { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--heading); }
+  .income { color: #16a34a; }
+  .expense { color: #dc2626; }
+
+  input, select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-control);
+    font-size: 15px;
+    font-family: inherit;
+    background: var(--surface-high);
+    color: var(--text);
+    transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+  }
+  input:focus, select:focus {
+    outline: none;
+    border-color: var(--accent-line);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-color: transparent;
+  }
+
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 13px; color: var(--text-soft); margin-bottom: 4px; }
+
+  button {
+    padding: 10px 18px;
+    border: none;
+    border-radius: var(--r-control);
+    font-size: 15px;
+    font-family: inherit;
+    cursor: pointer;
+    background: var(--accent);
+    color: #fff;
+    transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+    will-change: transform;
+  }
+  button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-hover);
+    background: var(--accent-strong);
+  }
+  button:active:not(:disabled) { transform: translateY(0); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.ghost {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  button.ghost:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
+  button.danger-ghost {
+    background: transparent;
+    color: #dc2626;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  button.danger-ghost:hover:not(:disabled) { background: rgba(220, 38, 38, 0.08); transform: none; box-shadow: none; }
   .btn-full { width: 100%; padding: 12px; }
-  .type-tabs { display: flex; gap: 0; margin-bottom: 12px; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0; }
-  .type-tabs button { flex: 1; border-radius: 0; background: #fff; color: var(--muted); }
+
+  /* 收支切换 */
+  .type-tabs {
+    display: flex;
+    border-radius: var(--r-control);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .type-tabs button {
+    flex: 1;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 0;
+    box-shadow: none;
+  }
   .type-tabs button.active-expense { background: #dc2626; color: #fff; }
   .type-tabs button.active-income { background: #16a34a; color: #fff; }
+
+  /* 分类芯片：全圆 */
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { padding: 8px 14px; border-radius: 20px; border: 1px solid #e2e8f0; background: #fff; cursor: pointer; font-size: 14px; color: var(--text); }
-  .chip.active { border-color: var(--primary); background: #eef2ff; color: var(--primary); font-weight: 600; }
-  .tx-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
+  .chip {
+    padding: 8px 16px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--text);
+    transition: all var(--motion-fast) var(--ease-out);
+  }
+  .chip:hover { border-color: var(--accent-line); transform: translateY(-1px); }
+  .chip.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* 交易行 */
+  .tx-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    transition: background var(--motion-fast) var(--ease-out);
+  }
   .tx-item:last-child { border-bottom: none; }
-  .tx-icon { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff; flex-shrink: 0; }
+  .tx-item:hover { background: var(--surface-soft); }
+  .tx-icon {
+    width: 40px; height: 40px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    color: #fff;
+    flex-shrink: 0;
+    transition: transform var(--motion-fast) var(--ease-out);
+  }
+  .tx-item:hover .tx-icon { transform: scale(1.05); }
   .tx-main { flex: 1; min-width: 0; }
-  .tx-main .name { font-weight: 600; }
-  .tx-main .sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tx-main .name { font-weight: 600; color: var(--heading); }
+  .tx-main .sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .tx-amount { font-weight: 700; font-size: 16px; }
-  .cat-bar { height: 10px; border-radius: 5px; background: #e2e8f0; overflow: hidden; margin-top: 4px; }
-  .cat-bar > div { height: 100%; border-radius: 5px; }
-  .cat-row { margin-bottom: 12px; }
+
+  /* 分类占比条 */
+  .cat-bar { height: 8px; border-radius: 4px; background: var(--surface-soft); overflow: hidden; margin-top: 4px; }
+  .cat-bar > div {
+    height: 100%;
+    border-radius: 4px;
+    transition: width var(--motion-enter) var(--ease-out);
+  }
+  .cat-row { margin-bottom: 14px; }
   .cat-row .head { display: flex; justify-content: space-between; font-size: 14px; }
+
   .muted { color: var(--muted); font-size: 13px; }
-  .tabs { display: flex; border-bottom: 1px solid #e2e8f0; margin-bottom: 16px; }
-  .tabs button { background: none; color: var(--muted); border-radius: 0; border-bottom: 2px solid transparent; }
-  .tabs button.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+
+  /* 顶部 Tab：当前项浅色底 + 左侧 2px 指示条 */
+  .tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+    position: relative;
+  }
+  .tabs button {
+    background: none;
+    color: var(--muted);
+    border-radius: 0;
+    border: none;
+    padding: 10px 18px;
+    font-weight: 500;
+    box-shadow: none;
+    position: relative;
+    transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+  }
+  .tabs button:hover { color: var(--text-soft); transform: none; box-shadow: none; }
+  .tabs button.active {
+    color: var(--accent);
+    font-weight: 600;
+    background: var(--accent-soft);
+    border-radius: var(--r-control) var(--r-control) 0 0;
+  }
+  .tabs button.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 12px;
+    bottom: 12px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
   .filter-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   .filter-row select, .filter-row input { width: auto; flex: 1; min-width: 120px; }
-  .login-box { max-width: 360px; margin: 12vh auto; }
-  .login-box h1 { text-align: center; margin-bottom: 8px; font-size: 26px; }
-  .login-box .sub { text-align: center; color: var(--muted); margin-bottom: 24px; }
-  .switch-auth { text-align: center; margin-top: 14px; font-size: 14px; color: var(--muted); }
-  .switch-auth a { color: var(--primary); cursor: pointer; }
-  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 14px; }
-  .msg.err { background: #fef2f2; color: #dc2626; }
-  .msg.ok { background: #f0fdf4; color: #16a34a; }
+
+  /* 徽章 */
+  .badge-expired, .badge-expiring, .badge-low {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 12px;
+    margin-right: 6px;
+    font-weight: 600;
+  }
+  .badge-expired { background: rgba(220, 38, 38, 0.10); color: #dc2626; }
+  .badge-expiring { background: rgba(217, 119, 6, 0.10); color: #b45309; }
+  .badge-low { background: var(--accent-soft); color: var(--accent); }
+
+  /* 弹窗 */
+  .modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.40);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 20px;
+    animation: maskFade var(--motion-enter) var(--ease-out) both;
+  }
+  @keyframes maskFade { from { opacity: 0; } to { opacity: 1; } }
+  .modal-box {
+    width: 100%;
+    max-width: 380px;
+    margin: 0;
+    animation: modalUp var(--motion-enter) var(--ease-out) both;
+  }
+  @keyframes modalUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+
   .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .sync-dot { font-size: 12px; color: var(--muted); }
+
   .empty { text-align: center; color: var(--muted); padding: 32px 0; }
-  .badge-expired { display:inline-block; padding:2px 8px; border-radius:10px; background:#fee2e2; color:#dc2626; font-size:12px; margin-right:6px; }
-  .badge-expiring { display:inline-block; padding:2px 8px; border-radius:10px; background:#fef3c7; color:#b45309; font-size:12px; margin-right:6px; }
-  .badge-low { display:inline-block; padding:2px 8px; border-radius:10px; background:#e0e7ff; color:#4f46e5; font-size:12px; margin-right:6px; }
-  .modal-mask { position:fixed; inset:0; background:rgba(15,23,42,.45); display:flex; align-items:center; justify-content:center; z-index:100; padding:20px; }
-  .modal-box { width:100%; max-width:380px; margin:0; }
+
+  .msg { padding: 10px 12px; border-radius: var(--r-control); margin-bottom: 12px; font-size: 14px; }
+  .msg.err { background: rgba(220, 38, 38, 0.08); color: #dc2626; }
+  .msg.ok { background: rgba(22, 163, 74, 0.08); color: #16a34a; }
+
+  .switch-auth { text-align: center; margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .switch-auth a { color: var(--accent); cursor: pointer; transition: color var(--motion-fast) var(--ease-out); }
+  .switch-auth a:hover { color: var(--accent-strong); }
+
+  /* ==================== reduced motion ==================== */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    .card.hoverable:hover, button:hover:not(:disabled) { transform: none; }
+  }
 </style>
 </head>
 <body>
 <div x-data="app()" x-init="init()" x-cloak>
 
-  <!-- ============ 登录/注册 ============ -->
+  <!-- ============ 登录/注册（桌面分栏） ============ -->
   <template x-if="!token">
-    <div class="login-box card">
-      <h1>💰 LifeCost</h1>
-      <p class="sub" x-text="authMode === 'login' ? '登录你的私人账本' : '创建你的私人账本'"></p>
-      <div class="msg err" x-show="authMsg" x-text="authMsg"></div>
-      <div class="field">
-        <label>邮箱</label>
-        <input type="email" x-model="authEmail" placeholder="you@example.com" @keydown.enter="submitAuth()">
+    <div class="login-wrap">
+      <div class="brand-panel fade-up" style="animation-delay:0ms">
+        <div class="brand-inner">
+          <span class="brand-logo">🌸 LifeCost</span>
+          <h1 class="brand-title fade-up" style="animation-delay:60ms">你的私人账本</h1>
+          <p class="brand-tagline fade-up" style="animation-delay:100ms">
+            随手记账、离线优先，手机与电脑的数据，在云端自由流转。
+          </p>
+          <ul class="brand-features fade-up" style="animation-delay:140ms">
+            <li><span class="fi">📒</span>收支明细，一眼看懂</li>
+            <li><span class="fi">📦</span>家庭物品，随手盘点</li>
+            <li><span class="fi">☁️</span>多端同步，永不丢失</li>
+          </ul>
+        </div>
       </div>
-      <div class="field">
-        <label>密码（注册需至少 6 位）</label>
-        <input type="password" x-model="authPassword" placeholder="••••••" @keydown.enter="submitAuth()">
+      <div class="login-form">
+        <div class="login-box card fade-up" style="animation-delay:80ms">
+          <h1>登录</h1>
+          <p class="sub" x-text="authMode === 'login' ? '登录你的私人账本' : '创建你的私人账本'"></p>
+          <div class="msg err" x-show="authMsg" x-text="authMsg"></div>
+          <div class="field">
+            <label>邮箱</label>
+            <input type="email" x-model="authEmail" placeholder="you@example.com" @keydown.enter="submit()">
+          </div>
+          <div class="field">
+            <label>密码（注册需至少 6 位）</label>
+            <input type="password" x-model="authPassword" placeholder="••••••" @keydown.enter="submit()">
+          </div>
+          <button class="btn-full" @click="submit()" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
+          <p class="switch-auth" x-show="registrationOpen">
+            <span x-show="authMode === 'login'">还没有账号？<a @click="authMode='register'; authMsg=''">立即注册</a></span>
+            <span x-show="authMode === 'register'">已有账号？<a @click="authMode='login'; authMsg=''">去登录</a></span>
+          </p>
+        </div>
       </div>
-      <button class="btn-full" @click="submitAuth()" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
-      <p class="switch-auth" x-show="registrationOpen">
-        <span x-show="authMode === 'login'">还没有账号？<a @click="authMode='register'; authMsg=''">立即注册</a></span>
-        <span x-show="authMode === 'register'">已有账号？<a @click="authMode='login'; authMsg=''">去登录</a></span>
-      </p>
     </div>
   </template>
 
@@ -98,7 +504,7 @@
   <template x-if="token">
     <div class="container">
       <div class="topbar">
-        <h2 style="font-size:22px;">💰 LifeCost</h2>
+        <h2 style="font-size:22px;color:var(--heading)">💰 LifeCost</h2>
         <div style="display:flex; align-items:center; gap:12px;">
           <span class="sync-dot" x-text="syncLabel"></span>
           <button class="ghost" style="padding:8px 14px;" @click="fullSync()" :disabled="syncing" x-text="syncing ? '同步中…' : '刷新'"></button>
@@ -113,7 +519,7 @@
       </div>
 
       <!-- ============ 记账表单 ============ -->
-      <div class="card">
+      <div class="card fade-up">
         <div class="type-tabs">
           <button :class="form.type === 'expense' && 'active-expense'" @click="form.type = 'expense'">支出</button>
           <button :class="form.type === 'income' && 'active-income'" @click="form.type = 'income'">收入</button>
@@ -151,7 +557,7 @@
 
       <!-- ============ 账单页 ============ -->
       <template x-if="tab === 'list'">
-        <div>
+        <div class="fade-up">
           <div class="card">
             <div class="row">
               <div class="stat"><div class="label">收入（本月）</div><div class="value income" x-text="'+' + fmt(summary.income)"></div></div>
@@ -173,8 +579,8 @@
           <div class="card">
             <div class="title" x-text="filterMonthLabel + ' 明细'"></div>
             <div class="empty" x-show="transactions.length === 0">本月还没有记录，先记一笔吧 ↑</div>
-            <template x-for="t in transactions" :key="t.id">
-              <div class="tx-item">
+            <template x-for="(t, i) in transactions" :key="t.id">
+              <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
                 <div class="tx-icon" :style="'background:' + t.category_color" x-text="t.category_name.slice(0, 2)"></div>
                 <div class="tx-main">
                   <div class="name" x-text="t.category_name"></div>
@@ -190,7 +596,7 @@
 
       <!-- ============ 统计页 ============ -->
       <template x-if="tab === 'stats'">
-        <div>
+        <div class="fade-up">
           <div class="card">
             <div class="row">
               <div class="stat"><div class="label">收入</div><div class="value income" x-text="'+' + fmt(statsSummary.income)"></div></div>
@@ -231,10 +637,10 @@
 
       <!-- ============ 库存页 ============ -->
       <template x-if="tab === 'inv'">
-        <div>
+        <div class="fade-up">
           <div class="msg err" x-show="invMsg" x-text="invMsg"></div>
 
-          <!-- 提醒区：过期/临期/低库存 -->
+          <!-- 提醒区 -->
           <div class="card" x-show="invSummary.expired.length || invSummary.expiring.length || invSummary.lowStock.length">
             <div class="title">库存提醒</div>
             <div class="muted" x-show="invSummary.expired.length">
@@ -271,8 +677,8 @@
           <div class="card">
             <div class="title" x-text="'物品清单 · 共 ' + invSummary.total + ' 种'"></div>
             <div class="empty" x-show="invItems.length === 0">还没有物品，下方添加</div>
-            <template x-for="it in invItems" :key="it.id">
-              <div class="tx-item">
+            <template x-for="(it, i) in invItems" :key="it.id">
+              <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
                 <div class="tx-icon" :style="'background:' + (it.category_color || '#64748b')" x-text="it.category_icon || '📦'"></div>
                 <div class="tx-main">
                   <div class="name" x-text="it.name"></div>
@@ -286,7 +692,7 @@
             </template>
           </div>
 
-          <!-- 添加物品表单 -->
+          <!-- 添加物品 -->
           <div class="card">
             <div class="title">添加物品</div>
             <div class="row">
@@ -339,11 +745,9 @@
 
       <!-- ============ 盘点弹窗 ============ -->
       <template x-if="checkSheet">
-        <div class="modal-mask" @click.self="checkSheet = null" x-cloak>
+        <div class="modal-mask" @click.self="checkSheet = null">
           <div class="card modal-box">
-            <div class="title" x-text="'盘点：' + checkSheet.name">
-              盘点：
-            </div>
+            <div class="title" x-text="'盘点：' + checkSheet.name"></div>
             <div class="muted" x-text="'当前库存：' + checkSheet.quantity + checkSheet.unit + '（' + (checkSheet.location || '未填写位置') + '）'"></div>
             <div class="field" style="margin-top:12px">
               <label>实际数量</label>

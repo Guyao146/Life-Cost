@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -76,26 +76,28 @@ fun InventoryScreen(vm: MainViewModel) {
         // ---- 提醒区 ----
         if (alerts.expired.isNotEmpty() || alerts.expiring.isNotEmpty() || alerts.lowStock.isNotEmpty()) {
             item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("库存提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
+                enterBlock {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text("库存提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
 
-                        AlertRow(
-                            label = "已过期", color = Color(0xFFDC2626),
-                            items = alerts.expired.map { it.name + "（剩" + expiredDays(it.expireDate) + "天）" },
-                        )
-                        AlertRow(
-                            label = "临期", color = Color(0xFFB45309),
-                            items = alerts.expiring.map { it.name + "（剩" + expiringDays(it.expireDate) + "天）" },
-                        )
-                        AlertRow(
-                            label = "低库存", color = Color(0xFF4F46E5),
-                            items = alerts.lowStock.map { it.name + "（剩" + fmtQty(it.quantity, it.unit) + "）" },
-                        )
+                            AlertRow(
+                                label = "已过期", color = Color(0xFFDC2626),
+                                items = alerts.expired.map { it.name + "（剩" + expiredDays(it.expireDate) + "天）" },
+                            )
+                            AlertRow(
+                                label = "临期", color = Color(0xFFB45309),
+                                items = alerts.expiring.map { it.name + "（剩" + expiringDays(it.expireDate) + "天）" },
+                            )
+                            AlertRow(
+                                label = "低库存", color = MaterialTheme.colorScheme.primary,
+                                items = alerts.lowStock.map { it.name + "（剩" + fmtQty(it.quantity, it.unit) + "）" },
+                            )
+                        }
                     }
                 }
             }
@@ -128,7 +130,7 @@ fun InventoryScreen(vm: MainViewModel) {
         if (invMsg.isNotEmpty()) {
             item {
                 Card(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                 ) {
                     Text(
@@ -143,8 +145,10 @@ fun InventoryScreen(vm: MainViewModel) {
         if (items.isEmpty()) {
             item { EmptyHint("还没有物品\n点“添加物品”开始盘点") }
         } else {
-            items(items, key = { it.localId }) { item ->
-                ItemRow(item, onCheck = { checkItem = item }, onDelete = { deleteItem = item })
+            itemsIndexed(items) { index, item ->
+                staggerEnter(index) {
+                    ItemRow(item, onCheck = { checkItem = item }, onDelete = { deleteItem = item })
+                }
             }
         }
 
@@ -198,7 +202,7 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
     val low = item.threshold > 0 && item.quantity <= item.threshold
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (expired) Color(0xFFFEF2F2) else MaterialTheme.colorScheme.surfaceContainer,
         ),
@@ -211,7 +215,7 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
             Box(
                 Modifier
                     .size(42.dp)
-                    .background(Color(android.graphics.Color.parseColor(item.categoryColor ?: "#64748B")), RoundedCornerShape(14.dp)),
+                    .background(Color(android.graphics.Color.parseColor(item.categoryColor ?: "#64748B")), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text((item.categoryIcon ?: "📦"), color = Color.White, fontWeight = FontWeight.Bold)
@@ -282,7 +286,7 @@ private fun AddItemSheet(vm: MainViewModel, itemCategories: List<com.lifecost.ap
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                RoundedCornerShape(20.dp),
+                                RoundedCornerShape(999.dp),
                             )
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,

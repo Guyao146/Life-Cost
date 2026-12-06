@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -163,17 +163,19 @@ fun BillTab(vm: MainViewModel) {
     ) {
         // 月度汇总卡片
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            enterBlock {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 ) {
-                    SummaryCell("收入", "+${fmt(summary.income)}", Color(0xFF16A34A))
-                    SummaryCell("支出", "-${fmt(summary.expense)}", MaterialTheme.colorScheme.error)
-                    SummaryCell("结余", fmt(summary.income - summary.expense), MaterialTheme.colorScheme.onSurface)
+                    Row(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        SummaryCell("收入", "+${fmt(summary.income)}", Color(0xFF16A34A))
+                        SummaryCell("支出", "-${fmt(summary.expense)}", MaterialTheme.colorScheme.error)
+                        SummaryCell("结余", fmt(summary.income - summary.expense), MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
@@ -188,8 +190,10 @@ fun BillTab(vm: MainViewModel) {
         if (txs.isEmpty()) {
             item { EmptyHint("本月还没有记录\n点右下角 + 记一笔") }
         } else {
-            items(txs, key = { it.localId }) { tx ->
-                TxRow(tx) { vm.deleteTransaction(tx.localId) }
+            itemsIndexed(txs) { index, tx ->
+                staggerEnter(index) {
+                    TxRow(tx) { vm.deleteTransaction(tx.localId) }
+                }
             }
         }
     }
@@ -209,7 +213,7 @@ fun FilterChipMonth(current: String, onPick: (String) -> Unit, modifier: Modifie
     var showDialog by remember { mutableStateOf(false) }
     Card(
         modifier = modifier.clickable { showDialog = true },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Text(
@@ -248,7 +252,7 @@ fun FilterChipAccount(accounts: List<AccountEntity>, current: Int, onPick: (Int)
     Box(modifier) {
         Card(
             modifier = Modifier.fillMaxWidth().clickable { expanded = true },
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Text(label, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
@@ -287,7 +291,7 @@ fun Option_row(label: String, selected: Boolean, onClick: () -> Unit) {
 fun TxRow(tx: TxWithInfo, onDelete: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier
             .fillMaxWidth()
@@ -357,7 +361,7 @@ fun StatsTab(vm: MainViewModel) {
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Row(
@@ -375,7 +379,7 @@ fun StatsTab(vm: MainViewModel) {
         }
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(Modifier.padding(20.dp)) {
@@ -391,7 +395,7 @@ fun StatsTab(vm: MainViewModel) {
         }
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(Modifier.padding(20.dp)) {
@@ -495,7 +499,7 @@ fun AddTransactionSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                             .clickable { categoryId = c.id }
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                RoundedCornerShape(20.dp),
+                                RoundedCornerShape(999.dp),
                             )
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,

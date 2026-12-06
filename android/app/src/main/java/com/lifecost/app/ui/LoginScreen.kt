@@ -66,9 +66,10 @@ fun LoginScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("💰", style = MaterialTheme.typography.displayLarge)
-        Spacer(Modifier.height(8.dp))
-        Text("LifeCost", style = MaterialTheme.typography.headlineMedium)
+        enterBlock(delayMs = 0) {
+            Text("💰", style = MaterialTheme.typography.displayLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("LifeCost", style = MaterialTheme.typography.headlineMedium)
         Text(
             if (isRegister) "创建你的私人账本" else "登录你的私人账本",
             style = MaterialTheme.typography.bodyMedium,
@@ -118,6 +119,7 @@ fun LoginScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        }
     }
 }
 
