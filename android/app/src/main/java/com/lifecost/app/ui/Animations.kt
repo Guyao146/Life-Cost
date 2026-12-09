@@ -1,11 +1,13 @@
 package com.lifecost.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 
 /**
  * 入场动画工具（对齐设计规范）：
@@ -24,8 +26,11 @@ fun staggerEnter(
     index: Int,
     content: @Composable () -> Unit,
 ) {
+    val visibleState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
     AnimatedVisibility(
-        visible = true,
+        visibleState = visibleState,
         enter = fadeIn(tween(durationMillis = 320, delayMillis = index * 40)) +
             slideInVertically(tween(durationMillis = 320, delayMillis = index * 40)) { -6 },
         exit = fadeOut(tween(durationMillis = 160)),
@@ -41,8 +46,11 @@ fun enterBlock(
     delayMs: Int = 0,
     content: @Composable () -> Unit,
 ) {
+    val visibleState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
     AnimatedVisibility(
-        visible = true,
+        visibleState = visibleState,
         enter = fadeIn(tween(durationMillis = 320, delayMillis = delayMs)) +
             slideInVertically(tween(durationMillis = 320, delayMillis = delayMs)) { -6 },
         exit = fadeOut(tween(durationMillis = 160)),

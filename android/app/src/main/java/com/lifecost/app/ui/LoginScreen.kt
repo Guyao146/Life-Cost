@@ -2,12 +2,15 @@ package com.lifecost.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -15,9 +18,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +47,7 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
 
     fun submit() {
         loading = true; error = ""
@@ -61,64 +61,86 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 28.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        enterBlock(delayMs = 0) {
-            Text("💰", style = MaterialTheme.typography.displayLarge)
-            Spacer(Modifier.height(8.dp))
-            Text("LifeCost", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            if (isRegister) "创建你的私人账本" else "登录你的私人账本",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(28.dp))
+        enterBlock {
+            // 动画容器中的控件必须由 Column 负责纵向排列。
+            Column(
+                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("💰", style = MaterialTheme.typography.displayLarge)
+                Spacer(Modifier.height(8.dp))
+                Text("LifeCost", style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (isRegister) "创建你的私人账本" else "登录你的私人账本",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(28.dp))
 
-        OutlinedTextField(
-            value = server, onValueChange = { server = it },
-            label = { Text("服务器地址") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = email, onValueChange = { email = it },
-            label = { Text("邮箱") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password, onValueChange = { password = it },
-            label = { Text(if (isRegister) "密码（至少 6 位）" else "密码") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(8.dp))
-        if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-        }
-        Button(
-            onClick = { submit() },
-            enabled = !loading && server.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) {
-            if (loading) CircularProgressIndicator(modifier = Modifier.height(22.dp), color = MaterialTheme.colorScheme.onPrimary)
-            else Text(if (isRegister) "注册并登录" else "登录")
-        }
-        TextButton(onClick = { isRegister = !isRegister; error = "" }) {
-            Text(if (isRegister) "已有账号？去登录" else "还没有账号？立即注册")
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "手机与电脑需在同一局域网，\n服务器地址填电脑的内网 IP",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+                OutlinedTextField(
+                    value = server, onValueChange = { server = it },
+                    label = { Text("服务器地址") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = email, onValueChange = { email = it },
+                    label = { Text("邮箱") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text(if (isRegister) "密码（至少 6 位）" else "密码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(16.dp))
+                if (error.isNotEmpty()) {
+                    Text(
+                        error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                Button(
+                    onClick = { submit() },
+                    enabled = !loading && server.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    if (loading) CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    ) else Text(if (isRegister) "注册并登录" else "登录")
+                }
+                TextButton(
+                    onClick = { isRegister = !isRegister; error = "" },
+                    enabled = !loading,
+                ) {
+                    Text(if (isRegister) "已有账号？去登录" else "还没有账号？立即注册")
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "使用云端服务器地址，手机与网页即可同步数据",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -128,7 +150,7 @@ private fun friendly(e: Throwable): String {
     return when {
         msg.contains("Failed to connect", true) || msg.contains("ECONNREFUSED", true) ||
             msg.contains("timeout", true) || msg.contains("Unable to resolve", true) ->
-            "连不上服务器，请检查地址和网络（同一局域网）"
+            "连不上服务器，请检查服务器地址和网络连接"
         msg.contains("401") -> "邮箱或密码错误"
         else -> msg
     }
