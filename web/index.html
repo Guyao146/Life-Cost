@@ -28,8 +28,8 @@
     --motion-fast: 160ms;
     --motion-enter: 320ms;
     --ease-out: cubic-bezier(.22, 1, .36, 1);
-    /* 圆角：面板 12px、控件 8px、芯片全圆 */
-    --r-panel: 12px;
+    /* 圆角：面板 16px、控件 8px、芯片全圆 */
+    --r-panel: 16px;
     --r-control: 8px;
     --r-pill: 999px;
   }
@@ -56,7 +56,12 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-    background: var(--page);
+    /* 樱色+紫罗兰氛围光晕，固定不随滚动 */
+    background:
+      radial-gradient(900px 520px at 92% -120px, var(--accent-soft), transparent 70%),
+      radial-gradient(720px 460px at -100px 260px, rgba(124, 58, 237, 0.07), transparent 70%),
+      var(--page);
+    background-attachment: fixed;
     color: var(--text);
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
@@ -191,13 +196,13 @@
   }
 
   /* ==================== 通用组件 ==================== */
-  .container { max-width: 720px; margin: 0 auto; padding: 16px; }
+  .container { max-width: 780px; margin: 0 auto; padding: 20px 20px 56px; }
 
   .card {
     background: var(--surface-high);
     border-radius: var(--r-panel);
-    padding: 20px;
-    margin-bottom: 16px;
+    padding: 24px;
+    margin-bottom: 20px;
     box-shadow: var(--shadow);
     transition: box-shadow var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
   }
@@ -206,9 +211,15 @@
     transform: translateY(-2px);
   }
 
-  .title { font-size: 18px; font-weight: 700; color: var(--heading); margin-bottom: 12px; }
+  .title { font-size: 18px; font-weight: 700; color: var(--heading); margin-bottom: 16px; }
 
-  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  /* 统计页桌面双栏：构成图与账户余额并排 */
+  @media (min-width: 900px) {
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+    .grid-2 .card { margin-bottom: 0; }
+  }
+
+  .row { display: flex; gap: 14px; flex-wrap: wrap; }
   .stat { flex: 1; min-width: 100px; }
   .stat .label { font-size: 12px; color: var(--muted); }
   .stat .value { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--heading); }
@@ -217,7 +228,7 @@
 
   input, select {
     width: 100%;
-    padding: 10px 12px;
+    padding: 11px 14px;
     border: 1px solid var(--border);
     border-radius: var(--r-control);
     font-size: 15px;
@@ -237,8 +248,8 @@
     border-color: transparent;
   }
 
-  .field { margin-bottom: 12px; }
-  .field label { display: block; font-size: 13px; color: var(--text-soft); margin-bottom: 4px; }
+  .field { margin-bottom: 16px; }
+  .field label { display: block; font-size: 13px; color: var(--text-soft); margin-bottom: 6px; }
 
   button {
     padding: 10px 18px;
@@ -293,9 +304,9 @@
   .type-tabs button.active-income { background: #16a34a; color: #fff; }
 
   /* 分类芯片：全圆 */
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; }
   .chip {
-    padding: 8px 16px;
+    padding: 9px 18px;
     border-radius: var(--r-pill);
     border: 1px solid var(--border);
     background: var(--surface);
@@ -316,31 +327,32 @@
   .tx-item {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 0;
+    gap: 14px;
+    padding: 14px 4px;
     border-bottom: 1px solid var(--border);
     transition: background var(--motion-fast) var(--ease-out);
+    border-radius: var(--r-control);
   }
   .tx-item:last-child { border-bottom: none; }
   .tx-item:hover { background: var(--surface-soft); }
   .tx-icon {
-    width: 40px; height: 40px;
-    border-radius: 10px;
+    width: 44px; height: 44px;
+    border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 15px;
+    font-size: 17px;
     color: #fff;
     flex-shrink: 0;
     transition: transform var(--motion-fast) var(--ease-out);
   }
-  .tx-item:hover .tx-icon { transform: scale(1.05); }
+  .tx-item:hover .tx-icon { transform: scale(1.06); }
   .tx-main { flex: 1; min-width: 0; }
   .tx-main .name { font-weight: 600; color: var(--heading); }
   .tx-main .sub {
     font-size: 12px;
     color: var(--muted);
-    margin-top: 2px;
+    margin-top: 3px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -359,43 +371,35 @@
 
   .muted { color: var(--muted); font-size: 13px; }
 
-  /* 顶部 Tab：当前项浅色底 + 左侧 2px 指示条 */
+  /* 顶部 Tab：胶囊分段控件 */
   .tabs {
     display: flex;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 16px;
-    position: relative;
+    gap: 4px;
+    background: var(--surface-soft);
+    border-radius: var(--r-pill);
+    padding: 4px;
+    margin-bottom: 20px;
   }
   .tabs button {
-    background: none;
+    flex: 1;
+    background: transparent;
     color: var(--muted);
-    border-radius: 0;
+    border-radius: var(--r-pill);
     border: none;
-    padding: 10px 18px;
+    padding: 10px 22px;
     font-weight: 500;
     box-shadow: none;
-    position: relative;
-    transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+    transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
   }
   .tabs button:hover { color: var(--text-soft); transform: none; box-shadow: none; }
   .tabs button.active {
     color: var(--accent);
     font-weight: 600;
-    background: var(--accent-soft);
-    border-radius: var(--r-control) var(--r-control) 0 0;
-  }
-  .tabs button.active::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 12px;
-    bottom: 12px;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--accent);
+    background: var(--surface-high);
+    box-shadow: var(--shadow);
   }
 
-  .filter-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .filter-row { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
   .filter-row select, .filter-row input { width: auto; flex: 1; min-width: 120px; }
 
   /* 徽章 */
@@ -426,16 +430,100 @@
   @keyframes maskFade { from { opacity: 0; } to { opacity: 1; } }
   .modal-box {
     width: 100%;
-    max-width: 380px;
+    max-width: 440px;
     margin: 0;
     animation: modalUp var(--motion-enter) var(--ease-out) both;
   }
   @keyframes modalUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
-  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-  .sync-dot { font-size: 12px; color: var(--muted); }
+  /* 顶栏主操作按钮：品牌渐变 */
+  .btn-grad {
+    background: linear-gradient(135deg, #b84d66 0%, #7c3aed 100%);
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn-grad:hover:not(:disabled) { background: linear-gradient(135deg, #a03f57 0%, #6d2fd4 100%); }
 
-  .empty { text-align: center; color: var(--muted); padding: 32px 0; }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;
+    position: sticky; top: 0; z-index: 40;
+    padding: 14px 4px 12px;
+    background: var(--page); /* 回退：不支持 color-mix 时为实底 */
+    background: color-mix(in srgb, var(--page) 78%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .sync-dot { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .sync-ind {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0;
+  }
+  .sync-ind.ok { background: #16a34a; }
+  .sync-ind.busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+
+  .empty { text-align: center; color: var(--muted); padding: 48px 0; }
+  .empty-emoji { font-size: 44px; margin-bottom: 12px; opacity: 0.75; }
+  /* x-show 在 x-if 按需模板内不响应数据更新，条件显隐统一走 :class + .hidden */
+  .hidden { display: none !important; }
+
+  /* ==================== Hero 汇总卡（品牌渐变） ==================== */
+  .card.hero {
+    background: linear-gradient(135deg, #b84d66 0%, #7c3aed 100%);
+    color: #fff;
+    border: none;
+  }
+  .card.hero:hover { box-shadow: 0 8px 28px rgba(184, 77, 102, 0.35); }
+  .card.hero .hlabel { font-size: 12px; opacity: 0.82; letter-spacing: 0.5px; }
+  .card.hero .hvalue { font-size: 24px; font-weight: 700; margin-top: 6px; letter-spacing: 0.3px; }
+
+  /* ==================== 支出构成：环形图 + 图例 ==================== */
+  .donut-wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+  .donut {
+    width: 150px; height: 150px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; margin: 0 auto;
+  }
+  .donut-hole {
+    width: 98px; height: 98px; border-radius: 50%;
+    background: var(--surface-high);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .donut-total { font-size: 17px; font-weight: 700; color: var(--heading); }
+  .donut-hole .muted { font-size: 11px; }
+  .donut-legend { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 9px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+  .legend-item b { margin-left: auto; color: var(--text-soft); font-weight: 600; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+  /* ==================== 每日支出趋势 ==================== */
+  .trend { display: flex; align-items: flex-end; gap: 2px; height: 116px; padding-top: 4px; }
+  .trend-col {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    gap: 4px; height: 100%;
+  }
+  .trend-bar {
+    width: 100%; max-width: 14px;
+    border-radius: 4px 4px 2px 2px;
+    background: linear-gradient(180deg, var(--accent), var(--accent-strong));
+    transition: height var(--motion-enter) var(--ease-out);
+  }
+  .trend-bar.today { background: linear-gradient(180deg, #7c3aed, var(--accent)); }
+  .trend-day { font-size: 10px; color: var(--muted); height: 14px; line-height: 14px; }
+
+  /* ==================== 登录页飘落樱花 ==================== */
+  .petal {
+    position: absolute;
+    top: -40px;
+    opacity: 0.4;
+    pointer-events: none;
+    animation: petalFall 11s linear infinite;
+  }
+  @keyframes petalFall {
+    0% { transform: translateY(0) rotate(0deg); opacity: 0.45; }
+    90% { opacity: 0.3; }
+    100% { transform: translateY(108vh) rotate(320deg); opacity: 0; }
+  }
 
   .msg { padding: 10px 12px; border-radius: var(--r-control); margin-bottom: 12px; font-size: 14px; }
   .msg.err { background: rgba(220, 38, 38, 0.08); color: #dc2626; }
@@ -476,6 +564,12 @@
             <li><span class="fi">☁️</span>多端同步，永不丢失</li>
           </ul>
         </div>
+        <!-- 飘落樱花（reduced-motion 下自动停用） -->
+        <span class="petal" style="left:8%; animation-delay:0s; font-size:16px">🌸</span>
+        <span class="petal" style="left:26%; animation-delay:2.6s; font-size:12px">🌸</span>
+        <span class="petal" style="left:46%; animation-delay:5.1s; font-size:18px">🌸</span>
+        <span class="petal" style="left:67%; animation-delay:1.3s; font-size:14px">🌸</span>
+        <span class="petal" style="left:85%; animation-delay:3.9s; font-size:15px">🌸</span>
       </div>
       <div class="login-form">
         <div class="login-box card fade-up" style="animation-delay:80ms">
@@ -506,7 +600,8 @@
       <div class="topbar">
         <h2 style="font-size:22px;color:var(--heading)">💰 LifeCost</h2>
         <div style="display:flex; align-items:center; gap:12px;">
-          <span class="sync-dot" x-text="syncLabel"></span>
+          <span class="sync-dot"><span class="sync-ind" :class="syncing ? 'busy' : 'ok'"></span><span x-text="syncLabel"></span></span>
+          <button class="btn-grad" style="padding:9px 18px;" @click="showTxForm = true; formMsg = ''">＋ 记一笔</button>
           <button class="ghost" style="padding:8px 14px;" @click="fullSync()" :disabled="syncing" x-text="syncing ? '同步中…' : '刷新'"></button>
           <button class="ghost" style="padding:8px 14px;" @click="logout()">退出</button>
         </div>
@@ -518,51 +613,14 @@
         <button :class="tab === 'inv' && 'active'" @click="tab = 'inv'; loadInventory()">库存</button>
       </div>
 
-      <!-- ============ 记账表单 ============ -->
-      <div class="card fade-up">
-        <div class="type-tabs">
-          <button :class="form.type === 'expense' && 'active-expense'" @click="form.type = 'expense'">支出</button>
-          <button :class="form.type === 'income' && 'active-income'" @click="form.type = 'income'">收入</button>
-        </div>
-        <div class="chips" style="margin-bottom:12px;">
-          <template x-for="c in categories.filter(c => c.type === form.type)" :key="c.id">
-            <button class="chip" :class="form.category_id === c.id && 'active'" @click="form.category_id = c.id" x-text="c.name"></button>
-          </template>
-        </div>
-        <div class="row">
-          <div class="field" style="flex:2; min-width:140px;">
-            <label>金额</label>
-            <input type="number" step="0.01" min="0" x-model.number="form.amount" placeholder="0.00" @keydown.enter="addTransaction()">
-          </div>
-          <div class="field" style="flex:1; min-width:110px;">
-            <label>账户</label>
-            <select x-model.number="form.account_id">
-              <template x-for="a in accounts" :key="a.id">
-                <option :value="a.id" x-text="a.name"></option>
-              </template>
-            </select>
-          </div>
-          <div class="field" style="flex:1; min-width:130px;">
-            <label>日期</label>
-            <input type="date" x-model="form.date">
-          </div>
-        </div>
-        <div class="field">
-          <label>备注（可选）</label>
-          <input type="text" x-model="form.description" placeholder="例：午饭" @keydown.enter="addTransaction()">
-        </div>
-        <div class="msg err" x-show="formMsg" x-text="formMsg"></div>
-        <button class="btn-full" @click="addTransaction()" :disabled="saving" x-text="saving ? '保存中…' : '记一笔'"></button>
-      </div>
-
       <!-- ============ 账单页 ============ -->
       <template x-if="tab === 'list'">
         <div class="fade-up">
-          <div class="card">
-            <div class="row">
-              <div class="stat"><div class="label">收入（本月）</div><div class="value income" x-text="'+' + fmt(summary.income)"></div></div>
-              <div class="stat"><div class="label">支出（本月）</div><div class="value expense" x-text="'-' + fmt(summary.expense)"></div></div>
-              <div class="stat"><div class="label">净收入</div><div class="value" x-text="fmt(summary.net)"></div></div>
+          <div class="card hero">
+            <div class="row" style="align-items:flex-end;">
+              <div class="stat"><div class="hlabel">收入</div><div class="hvalue" x-text="'+' + fmt(summary.income)"></div></div>
+              <div class="stat"><div class="hlabel">支出</div><div class="hvalue" x-text="'-' + fmt(summary.expense)"></div></div>
+              <div class="stat"><div class="hlabel">净收入</div><div class="hvalue" x-text="fmt(summary.net)"></div></div>
             </div>
           </div>
 
@@ -578,15 +636,16 @@
 
           <div class="card">
             <div class="title" x-text="filterMonthLabel + ' 明细'"></div>
-            <div class="empty" x-show="transactions.length === 0">本月还没有记录，先记一笔吧 ↑</div>
+            <div class="empty" x-show="transactions.length === 0"><div class="empty-emoji">🌸</div>本月还没有记录<br>点右上角「＋ 记一笔」开始</div>
             <template x-for="(t, i) in transactions" :key="t.id">
               <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
-                <div class="tx-icon" :style="'background:' + t.category_color" x-text="t.category_name.slice(0, 2)"></div>
+                <div class="tx-icon" :style="'background:' + t.category_color" x-text="catEmoji(t.category_name)"></div>
                 <div class="tx-main">
                   <div class="name" x-text="t.category_name"></div>
                   <div class="sub" x-text="[t.date, t.account_name, t.description].filter(Boolean).join(' · ')"></div>
                 </div>
                 <div class="tx-amount" :class="t.type" x-text="(t.type === 'income' ? '+' : '-') + fmt(t.amount)"></div>
+                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="startEditTx(t)">编辑</button>
                 <button class="danger-ghost" @click="deleteTransaction(t.id)">删除</button>
               </div>
             </template>
@@ -597,11 +656,11 @@
       <!-- ============ 统计页 ============ -->
       <template x-if="tab === 'stats'">
         <div class="fade-up">
-          <div class="card">
-            <div class="row">
-              <div class="stat"><div class="label">收入</div><div class="value income" x-text="'+' + fmt(statsSummary.income)"></div></div>
-              <div class="stat"><div class="label">支出</div><div class="value expense" x-text="'-' + fmt(statsSummary.expense)"></div></div>
-              <div class="stat"><div class="label">结余</div><div class="value" x-text="fmt(statsSummary.net)"></div></div>
+          <div class="card hero">
+            <div class="row" style="align-items:flex-end;">
+              <div class="stat"><div class="hlabel">收入</div><div class="hvalue" x-text="'+' + fmt(statsSummary.income)"></div></div>
+              <div class="stat"><div class="hlabel">支出</div><div class="hvalue" x-text="'-' + fmt(statsSummary.expense)"></div></div>
+              <div class="stat"><div class="hlabel">结余</div><div class="hvalue" x-text="fmt(statsSummary.net)"></div></div>
             </div>
           </div>
 
@@ -610,17 +669,43 @@
           </div>
 
           <div class="card">
-            <div class="title">支出分类</div>
-            <div class="empty" x-show="catStats.length === 0">暂无支出数据</div>
-            <template x-for="s in catStats" :key="s.id">
-              <div class="cat-row">
-                <div class="head">
-                  <span x-text="s.name"></span>
-                  <span><b x-text="fmt(s.total)"></b> <span class="muted" x-text="pct(s.total, expenseTotal)"></span></span>
+            <div class="title">每日支出</div>
+            <div class="empty" :class="trendTotal > 0 && 'hidden'"><div class="empty-emoji">🍃</div>本月暂无支出</div>
+            <div class="trend" :class="trendTotal <= 0 && 'hidden'">
+              <template x-for="d in trendDays" :key="'t' + d.day">
+                <div class="trend-col" :title="d.day + ' 日支出 ' + fmt(d.expense)">
+                  <div class="trend-bar" :class="d.isToday && 'today'"
+                    :style="'height:' + (d.expense / trendMax * 96) + 'px'"></div>
+                  <span class="trend-day" x-text="d.showLabel ? d.day : ''"></span>
                 </div>
-                <div class="cat-bar"><div :style="'width:' + barPct(s.total, expenseTotal) + '%; background:' + s.color"></div></div>
+              </template>
+            </div>
+          </div>
+
+          <div class="grid-2">
+          <div class="card">
+            <div class="title">支出构成</div>
+            <div class="empty" :class="catStats.length > 0 && 'hidden'"><div class="empty-emoji">🧾</div>暂无支出数据</div>
+            <div class="donut-wrap" :class="catStats.length === 0 && 'hidden'">
+              <div class="donut" :style="'background: conic-gradient(' + donutGradient + ')'">
+                <div class="donut-hole">
+                  <div class="donut-total" x-text="fmt(expenseTotal)"></div>
+                  <div class="muted">本月支出</div>
+                </div>
               </div>
-            </template>
+              <div class="donut-legend">
+                <template x-for="s in catStats" :key="'lg' + s.id">
+                  <div class="legend-item">
+                    <span class="legend-dot" :style="'background:' + s.color"></span>
+                    <span x-text="catEmoji(s.name) + ' ' + s.name"></span>
+                    <b>
+                      <span x-text="fmt(s.total)"></span>
+                      <span class="muted" x-text="' ' + pct(s.total, expenseTotal)"></span>
+                    </b>
+                  </div>
+                </template>
+              </div>
+            </div>
           </div>
 
           <div class="card">
@@ -632,30 +717,31 @@
               </div>
             </template>
           </div>
+          </div>
         </div>
       </template>
 
       <!-- ============ 库存页 ============ -->
       <template x-if="tab === 'inv'">
         <div class="fade-up">
-          <div class="msg err" x-show="invMsg" x-text="invMsg"></div>
+          <div class="msg err" :class="!invMsg && 'hidden'" x-text="invMsg"></div>
 
           <!-- 提醒区 -->
-          <div class="card" x-show="invSummary.expired.length || invSummary.expiring.length || invSummary.lowStock.length">
+          <div class="card" :class="!(invSummary.expired.length || invSummary.expiring.length || invSummary.lowStock.length) && 'hidden'">
             <div class="title">库存提醒</div>
-            <div class="muted" x-show="invSummary.expired.length">
+            <div class="muted" :class="!invSummary.expired.length && 'hidden'">
               <span class="badge-expired">已过期</span>
               <template x-for="i in invSummary.expired" :key="'e'+i.id">
                 <span x-text="i.name + '(' + i.quantity + i.unit + '，过期' + i.days + '天) '"></span>
               </template>
             </div>
-            <div class="muted" x-show="invSummary.expiring.length">
+            <div class="muted" :class="!invSummary.expiring.length && 'hidden'">
               <span class="badge-expiring">临期</span>
               <template x-for="i in invSummary.expiring" :key="'x'+i.id">
                 <span x-text="i.name + '(' + i.quantity + i.unit + '，剩' + i.days + '天) '"></span>
               </template>
             </div>
-            <div class="muted" x-show="invSummary.lowStock.length">
+            <div class="muted" :class="!invSummary.lowStock.length && 'hidden'">
               <span class="badge-low">低库存</span>
               <template x-for="i in invSummary.lowStock" :key="'l'+i.id">
                 <span x-text="i.name + '(剩' + i.quantity + i.unit + ') '"></span>
@@ -675,8 +761,11 @@
 
           <!-- 物品列表 -->
           <div class="card">
-            <div class="title" x-text="'物品清单 · 共 ' + invSummary.total + ' 种'"></div>
-            <div class="empty" x-show="invItems.length === 0">还没有物品，下方添加</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+              <div class="title" style="margin-bottom:0;" x-text="'物品清单 · 共 ' + invSummary.total + ' 种'"></div>
+              <button class="btn-grad" style="padding:8px 16px;font-size:14px" @click="startAddItem()">＋ 添加物品</button>
+            </div>
+            <div class="empty" :class="invItems.length > 0 && 'hidden'"><div class="empty-emoji">📦</div>还没有物品，点右上角添加</div>
             <template x-for="(it, i) in invItems" :key="it.id">
               <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
                 <div class="tx-icon" :style="'background:' + (it.category_color || '#64748b')" x-text="it.category_icon || '📦'"></div>
@@ -687,14 +776,21 @@
                   <div class="sub" style="color:#dc2626" x-show="it.expire_date && it.expire_date < todayStr()" x-text="'已过期！'"></div>
                 </div>
                 <button class="ghost" style="padding:6px 12px;font-size:13px" @click="checkSheet = it; checkQty = it.quantity">盘点</button>
+                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="startEditItem(it)">编辑</button>
                 <button class="danger-ghost" @click="deleteItem(it.id)">删除</button>
               </div>
             </template>
           </div>
 
-          <!-- 添加物品 -->
-          <div class="card">
-            <div class="title">添加物品</div>
+          <!-- 添加/编辑物品表单已收进弹窗（showItemForm） -->
+        </div>
+      </template>
+
+      <!-- ============ 添加/编辑物品弹窗 ============ -->
+      <template x-if="showItemForm">
+        <div class="modal-mask" @click.self="cancelEditItem()" @keydown.escape.window="cancelEditItem()">
+          <div class="card modal-box">
+            <div class="title" x-text="editingItemId ? '编辑物品' : '添加物品'"></div>
             <div class="row">
               <div class="field" style="flex:2; min-width:140px;">
                 <label>物品名</label>
@@ -738,7 +834,57 @@
               <label>备注（可选）</label>
               <input type="text" x-model="itemForm.note" placeholder="规格、批次等">
             </div>
-            <button class="btn-full" @click="addItem()" :disabled="itemForm.name.length === 0">添加到库存</button>
+            <div class="msg err" :class="!invMsg && 'hidden'" x-text="invMsg"></div>
+            <div style="display:flex; gap:10px; margin-top:8px">
+              <button class="ghost" @click="cancelEditItem()" x-text="editingItemId ? '取消编辑' : '取消'"></button>
+              <button style="flex:1" @click="addItem()" :disabled="itemForm.name.length === 0"
+                x-text="editingItemId ? '保存修改' : '添加到库存'"></button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 记一笔弹窗 ============ -->
+      <template x-if="showTxForm">
+        <div class="modal-mask" @click.self="showTxForm = false" @keydown.escape.window="showTxForm = false">
+          <div class="card modal-box">
+            <div class="title">记一笔</div>
+            <div class="type-tabs">
+              <button :class="form.type === 'expense' && 'active-expense'" @click="form.type = 'expense'">支出</button>
+              <button :class="form.type === 'income' && 'active-income'" @click="form.type = 'income'">收入</button>
+            </div>
+            <div class="chips" style="margin:14px 0 16px;">
+              <template x-for="c in categories.filter(c => c.type === form.type)" :key="c.id">
+                <button class="chip" :class="form.category_id === c.id && 'active'" @click="form.category_id = c.id" x-text="catEmoji(c.name) + ' ' + c.name"></button>
+              </template>
+            </div>
+            <div class="row">
+              <div class="field" style="flex:2; min-width:140px;">
+                <label>金额</label>
+                <input type="number" step="0.01" min="0" x-model.number="form.amount" placeholder="0.00" @keydown.enter="addTransaction()">
+              </div>
+              <div class="field" style="flex:1; min-width:110px;">
+                <label>账户</label>
+                <select x-model.number="form.account_id">
+                  <template x-for="a in accounts" :key="a.id">
+                    <option :value="a.id" x-text="a.name"></option>
+                  </template>
+                </select>
+              </div>
+              <div class="field" style="flex:1; min-width:130px;">
+                <label>日期</label>
+                <input type="date" x-model="form.date">
+              </div>
+            </div>
+            <div class="field">
+              <label>备注（可选）</label>
+              <input type="text" x-model="form.description" placeholder="例：午饭" @keydown.enter="addTransaction()">
+            </div>
+            <div class="msg err" :class="!formMsg && 'hidden'" x-text="formMsg"></div>
+            <div style="display:flex; gap:10px; margin-top:8px">
+              <button class="ghost" @click="showTxForm = false">取消</button>
+              <button style="flex:1" @click="addTransaction()" :disabled="saving" x-text="saving ? '保存中…' : '保存'"></button>
+            </div>
           </div>
         </div>
       </template>
@@ -757,6 +903,49 @@
             <div style="display:flex; gap:8px; margin-top:8px">
               <button class="ghost" @click="checkSheet = null">取消</button>
               <button style="flex:1" @click="doCheck(checkSheet, checkQty)">确认盘点</button>
+            </div>
+          </div>
+        </div>
+      </template>
+      <!-- ============ 编辑交易弹窗 ============ -->
+      <template x-if="editTx">
+        <div class="modal-mask" @click.self="editTx = null">
+          <div class="card modal-box">
+            <div class="title">编辑记录</div>
+            <div class="type-tabs" style="margin-bottom:12px;">
+              <button :class="editTxForm.type === 'expense' && 'active-expense'" @click="switchEditTxType('expense')">支出</button>
+              <button :class="editTxForm.type === 'income' && 'active-income'" @click="switchEditTxType('income')">收入</button>
+            </div>
+            <div class="chips" style="margin-bottom:12px;">
+              <template x-for="c in categories.filter(c => c.type === editTxForm.type)" :key="c.id">
+                <button class="chip" :class="editTxForm.category_id === c.id && 'active'" @click="editTxForm.category_id = c.id" x-text="catEmoji(c.name) + ' ' + c.name"></button>
+              </template>
+            </div>
+            <div class="row">
+              <div class="field" style="flex:2; min-width:140px;">
+                <label>金额</label>
+                <input type="number" step="0.01" min="0" x-model.number="editTxForm.amount">
+              </div>
+              <div class="field" style="flex:1; min-width:110px;">
+                <label>账户</label>
+                <select x-model.number="editTxForm.account_id">
+                  <template x-for="a in accounts" :key="a.id">
+                    <option :value="a.id" x-text="a.name"></option>
+                  </template>
+                </select>
+              </div>
+              <div class="field" style="flex:1; min-width:130px;">
+                <label>日期</label>
+                <input type="date" x-model="editTxForm.date">
+              </div>
+            </div>
+            <div class="field">
+              <label>备注</label>
+              <input type="text" x-model="editTxForm.description">
+            </div>
+            <div style="display:flex; gap:8px; margin-top:8px">
+              <button class="ghost" @click="editTx = null">取消</button>
+              <button style="flex:1" @click="saveEditTx()">保存修改</button>
             </div>
           </div>
         </div>
