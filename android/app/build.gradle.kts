@@ -10,8 +10,8 @@ plugins {
 
 // 版本管理：升级 App 只需改这里（versionCode +1，versionName +0.1）
 // 签名固定不变 → 新 APK 直接覆盖安装，数据不丢
-val appVersionCode = 4
-val appVersionName = "1.3"
+val appVersionCode = 5
+val appVersionName = "1.4"
 
 // 签名配置（keystore 已固定在项目里，密码写在本地不入库的文件也行，个人项目直接内联）
 val keystoreProperties = Properties().apply {
@@ -56,6 +56,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 dependencies {
@@ -96,5 +97,10 @@ dependencies {
     // 安全存储（token 加密）
     implementation("androidx.security:security-crypto:1.1.0")
 
+    testImplementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

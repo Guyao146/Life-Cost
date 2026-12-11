@@ -6,7 +6,12 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/build-apk.yml'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      regression_base:
+        description: 'Optional commit for the login layout old/new regression check'
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -14,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -38,6 +45,47 @@ jobs:
               -dname "CN=LifeCost, OU=Personal, O=LifeCost, L=Personal, ST=Personal, C=CN"
             echo "::warning::使用临时 CI keystore，正式发布请在仓库 Secrets 配置 KEYSTORE_BASE64"
           fi
+
+      - name: Verify old login layout fails the regression
+        if: github.event_name == 'workflow_dispatch' && inputs.regression_base != ''
+        working-directory: android
+        env:
+          REGRESSION_BASE: ${{ inputs.regression_base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          screen=app/src/main/java/com/lifecost/app/ui/LoginScreen.kt
+          backup=$(mktemp)
+          cp "$screen" "$backup"
+          trap 'cp "$backup" "$screen"; rm -f "$backup"' EXIT
+          git show "$REGRESSION_BASE:android/$screen" > "$screen"
+          chmod +x gradlew
+          if ./gradlew :app:testDebugUnitTest --tests com.lifecost.app.ui.LoginScreenLayoutTest --no-daemon; then
+            echo 'Old layout unexpectedly passed'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          report = pathlib.Path('app/build/test-results/testDebugUnitTest/TEST-com.lifecost.app.ui.LoginScreenLayoutTest.xml')
+          root = ET.parse(report).getroot()
+          failures = root.findall('.//failure')
+          assert any('overlaps' in (f.get('message', '') + (f.text or '')) for f in failures), 'Expected overlap assertion, not an infrastructure failure'
+          pathlib.Path('regression-old.xml').write_bytes(report.read_bytes())
+          PY
+
+      - name: Verify fixed login layout
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest --tests com.lifecost.app.ui.LoginScreenLayoutTest --rerun-tasks --no-daemon
+
+      - name: Upload layout test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Login-layout-regression
+          path: |
+            android/regression-old.xml
+            android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
 
       - name: Build release APK
         working-directory: android

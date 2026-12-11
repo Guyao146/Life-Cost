@@ -73,69 +73,74 @@ fun LoginScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         enterBlock(delayMs = 0) {
-            // 品牌药丸 Logo：樱→紫渐变，对应网页端 .brand-logo
-            Row(
-                modifier = Modifier
-                    .background(BrandBrush, RoundedCornerShape(50))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("🌸", fontSize = 16.sp)
-                Spacer(Modifier.width(6.dp))
-                Text("LifeCost", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.5.sp)
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("你的私人账本", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(
-            if (isRegister) "创建你的私人账本" else "登录你的私人账本",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(28.dp))
+                // 品牌药丸 Logo：樱→紫渐变，对应网页端 .brand-logo
+                Row(
+                    modifier = Modifier
+                        .background(BrandBrush, RoundedCornerShape(50))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("🌸", fontSize = 16.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("LifeCost", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.5.sp)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("你的私人账本", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    if (isRegister) "创建你的私人账本" else "登录你的私人账本",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(28.dp))
 
-        OutlinedTextField(
-            value = server, onValueChange = { server = it },
-            label = { Text("服务器地址") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = email, onValueChange = { email = it },
-            label = { Text("邮箱") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password, onValueChange = { password = it },
-            label = { Text(if (isRegister) "密码（至少 6 位）" else "密码") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Spacer(Modifier.height(8.dp))
-        if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-        }
-        Button(
-            onClick = { submit() },
-            enabled = !loading && server.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) {
-            if (loading) CircularProgressIndicator(modifier = Modifier.height(22.dp), color = MaterialTheme.colorScheme.onPrimary)
-            else Text(if (isRegister) "注册并登录" else "登录")
-        }
-        TextButton(onClick = { isRegister = !isRegister; error = "" }) {
-            Text(if (isRegister) "已有账号？去登录" else "还没有账号？立即注册")
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "手机与电脑需在同一局域网，\n服务器地址填电脑的内网 IP",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+                OutlinedTextField(
+                    value = server, onValueChange = { server = it },
+                    label = { Text("服务器地址") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = email, onValueChange = { email = it },
+                    label = { Text("邮箱") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text(if (isRegister) "密码（至少 6 位）" else "密码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (error.isNotEmpty()) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Button(
+                    onClick = { submit() },
+                    enabled = !loading && server.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    if (loading) CircularProgressIndicator(modifier = Modifier.height(22.dp), color = MaterialTheme.colorScheme.onPrimary)
+                    else Text(if (isRegister) "注册并登录" else "登录")
+                }
+                TextButton(onClick = { isRegister = !isRegister; error = "" }) {
+                    Text(if (isRegister) "已有账号？去登录" else "还没有账号？立即注册")
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "手机与电脑需在同一局域网，\n服务器地址填电脑的内网 IP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
