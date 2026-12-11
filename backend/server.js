@@ -28,6 +28,9 @@ const WEB_DIR =
     : path.join(__dirname, '..', 'web'));
 
 async function main() {
+  if (JWT_SECRET === 'lifecost-secret-change-me') {
+    console.warn('⚠️ 正在使用默认 JWT_SECRET，生产环境请通过环境变量设置随机密钥');
+  }
   await fastify.register(cors, { origin: true });
   if (fs.existsSync(WEB_DIR)) {
     await fastify.register(require('@fastify/static'), { root: WEB_DIR });
