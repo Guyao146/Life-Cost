@@ -7,15 +7,29 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// ==================== 樱落设计体系 ====================
-// 色彩 token 角色固定、明暗同构，取值参考设计规范：
+// ==================== 品牌常量 ====================
+// 樱落设计体系：色彩 token 角色固定、明暗同构，取值参考设计规范
 // 日间：accent 樱色 #b84d66；夜间：浅樱 #ef9aab
 
+// 品牌渐变（樱→紫罗兰），对应网页端 .brand-panel，仅用于品牌装饰
+val BrandSakura = Color(0xFFB84D66)
+val BrandViolet = Color(0xFF7C3AED)
+val BrandBrush = Brush.linearGradient(listOf(BrandSakura, BrandViolet))
+
+// 扩展语义色：临期警示（琥珀），明暗同构
+private val WarnLight = Color(0xFFB45309)
+private val WarnDark = Color(0xFFFBBF24)
+
+/** 明暗主题随动的语义色 */
+@Composable
+fun warningColor(): Color = if (isSystemInDarkTheme()) WarnDark else WarnLight
+
 private val LightColors = lightColorScheme(
-    primary = Color(0xFFB84D66),
+    primary = BrandSakura,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFBE3EA),
     onPrimaryContainer = Color(0xFF4E0D21),

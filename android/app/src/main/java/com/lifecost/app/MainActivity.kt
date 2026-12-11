@@ -45,11 +45,12 @@ class MainActivity : ComponentActivity() {
             LifeCostTheme {
                 var loggedIn by remember { mutableStateOf(tokenStore.isLoggedIn) }
 
-                // 回到前台时轻量增量同步
+                // 回到前台时轻量增量同步 + 提醒任务自愈重排（对抗后台冻结）
                 LaunchedEffect(Unit) {
                     androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && loggedIn) {
                             vm.backgroundSync()
+                            com.lifecost.app.notify.ReminderSettings.heal(applicationContext)
                         }
                     }.let { lifecycle.addObserver(it) }
                 }

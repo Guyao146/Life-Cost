@@ -78,7 +78,7 @@ fun InventoryScreen(vm: MainViewModel) {
             item {
                 enterBlock {
                     Card(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -86,11 +86,11 @@ fun InventoryScreen(vm: MainViewModel) {
                             Spacer(Modifier.height(8.dp))
 
                             AlertRow(
-                                label = "已过期", color = Color(0xFFDC2626),
+                                label = "已过期", color = MaterialTheme.colorScheme.error,
                                 items = alerts.expired.map { it.name + "（剩" + expiredDays(it.expireDate) + "天）" },
                             )
                             AlertRow(
-                                label = "临期", color = Color(0xFFB45309),
+                                label = "临期", color = warningColor(),
                                 items = alerts.expiring.map { it.name + "（剩" + expiringDays(it.expireDate) + "天）" },
                             )
                             AlertRow(
@@ -118,7 +118,7 @@ fun InventoryScreen(vm: MainViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Button(onClick = { showAddSheet = true }, shape = RoundedCornerShape(18.dp)) {
+                Button(onClick = { showAddSheet = true }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Filled.Inventory2, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("添加物品")
@@ -130,7 +130,7 @@ fun InventoryScreen(vm: MainViewModel) {
         if (invMsg.isNotEmpty()) {
             item {
                 Card(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                 ) {
                     Text(
@@ -202,9 +202,10 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
     val low = item.threshold > 0 && item.quantity <= item.threshold
 
     Card(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = if (expired) Color(0xFFFEF2F2) else MaterialTheme.colorScheme.surfaceContainer,
+            // 明暗随动：日间浅红底、夜间深红底（原硬编码浅色，夜间刺眼）
+            containerColor = if (expired) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -215,7 +216,7 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
             Box(
                 Modifier
                     .size(42.dp)
-                    .background(Color(android.graphics.Color.parseColor(item.categoryColor ?: "#64748B")), RoundedCornerShape(12.dp)),
+                    .background(Color(android.graphics.Color.parseColor(item.categoryColor ?: "#64748B")), MaterialTheme.shapes.medium),
                 contentAlignment = Alignment.Center,
             ) {
                 Text((item.categoryIcon ?: "📦"), color = Color.White, fontWeight = FontWeight.Bold)
@@ -236,11 +237,11 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
                     Text(
                         "保质期至 $it" + (if (expired) " · 已过期！" else ""),
                         fontSize = 12.sp,
-                        color = if (expired) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (low) {
-                    Text("低库存预警", fontSize = 11.sp, color = Color(0xFF4F46E5))
+                    Text("低库存预警", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
             }
             TextButton(onClick = onCheck) { Text("盘点") }
@@ -286,7 +287,7 @@ private fun AddItemSheet(vm: MainViewModel, itemCategories: List<com.lifecost.ap
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                RoundedCornerShape(999.dp),
+                                RoundedCornerShape(50),
                             )
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,

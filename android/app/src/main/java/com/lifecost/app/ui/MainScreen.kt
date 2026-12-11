@@ -1,5 +1,7 @@
 package com.lifecost.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,11 +68,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.lifecost.app.data.AccountEntity
 import com.lifecost.app.data.CategoryEntity
 import com.lifecost.app.data.CategoryStatRow
 import com.lifecost.app.data.SummaryRow
 import com.lifecost.app.data.TxWithInfo
+import com.lifecost.app.notify.ReminderSettings
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -165,14 +169,14 @@ fun BillTab(vm: MainViewModel) {
         item {
             enterBlock {
                 Card(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        SummaryCell("收入", "+${fmt(summary.income)}", Color(0xFF16A34A))
+                        SummaryCell("收入", "+${fmt(summary.income)}", MaterialTheme.colorScheme.tertiary)
                         SummaryCell("支出", "-${fmt(summary.expense)}", MaterialTheme.colorScheme.error)
                         SummaryCell("结余", fmt(summary.income - summary.expense), MaterialTheme.colorScheme.onSurface)
                     }
@@ -213,7 +217,7 @@ fun FilterChipMonth(current: String, onPick: (String) -> Unit, modifier: Modifie
     var showDialog by remember { mutableStateOf(false) }
     Card(
         modifier = modifier.clickable { showDialog = true },
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Text(
@@ -252,7 +256,7 @@ fun FilterChipAccount(accounts: List<AccountEntity>, current: Int, onPick: (Int)
     Box(modifier) {
         Card(
             modifier = Modifier.fillMaxWidth().clickable { expanded = true },
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Text(label, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
@@ -291,7 +295,7 @@ fun Option_row(label: String, selected: Boolean, onClick: () -> Unit) {
 fun TxRow(tx: TxWithInfo, onDelete: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     Card(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier
             .fillMaxWidth()
@@ -302,7 +306,7 @@ fun TxRow(tx: TxWithInfo, onDelete: () -> Unit) {
             Box(
                 Modifier
                     .size(42.dp)
-                    .background(Color(android.graphics.Color.parseColor(tx.categoryColor ?: "#64748B")), RoundedCornerShape(14.dp)),
+                    .background(Color(android.graphics.Color.parseColor(tx.categoryColor ?: "#64748B")), MaterialTheme.shapes.medium),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -325,7 +329,7 @@ fun TxRow(tx: TxWithInfo, onDelete: () -> Unit) {
                 (if (tx.type == "income") "+" else "-") + fmt(tx.amount),
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
-                color = if (tx.type == "income") Color(0xFF16A34A) else MaterialTheme.colorScheme.error,
+                color = if (tx.type == "income") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
             )
         }
     }
@@ -361,14 +365,14 @@ fun StatsTab(vm: MainViewModel) {
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(20.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    SummaryCell("收入", "+${fmt(summary.income)}", Color(0xFF16A34A))
+                    SummaryCell("收入", "+${fmt(summary.income)}", MaterialTheme.colorScheme.tertiary)
                     SummaryCell("支出", "-${fmt(summary.expense)}", MaterialTheme.colorScheme.error)
                     SummaryCell("结余", fmt(summary.income - summary.expense), MaterialTheme.colorScheme.onSurface)
                 }
@@ -379,7 +383,7 @@ fun StatsTab(vm: MainViewModel) {
         }
         item {
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(Modifier.padding(20.dp)) {
@@ -395,7 +399,7 @@ fun StatsTab(vm: MainViewModel) {
         }
         item {
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(Modifier.padding(20.dp)) {
@@ -499,7 +503,7 @@ fun AddTransactionSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                             .clickable { categoryId = c.id }
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                RoundedCornerShape(999.dp),
+                                RoundedCornerShape(50),
                             )
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -524,7 +528,7 @@ fun AddTransactionSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                 var showAcctDialog by remember { mutableStateOf(false) }
                 Box(Modifier.weight(1f)) {
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                         modifier = Modifier.fillMaxWidth().clickable { showAcctDialog = true },
                     ) {
@@ -589,16 +593,82 @@ fun AddTransactionSheet(vm: MainViewModel, onDismiss: () -> Unit) {
 // ==================== 设置 ====================
 @Composable
 fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var confirmLogout by remember { mutableStateOf(false) }
+    var reminderOn by remember { mutableStateOf(ReminderSettings.isEnabled(ctx)) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var pendingEnable by remember { mutableStateOf(false) }
+
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted && pendingEnable) {
+            ReminderSettings.setEnabled(ctx, true)
+            reminderOn = true
+        }
+        pendingEnable = false
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
         title = { Text("设置") },
         text = {
             Column {
-                Text("LifeCost v1.0", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("LifeCost v1.1", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                // ---- 每日记账提醒（支持焦点通知的设备会显示为超级岛/状态栏胶囊）----
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("每日记账提醒", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (reminderOn)
+                                "每天 %02d:%02d".format(ReminderSettings.hour(ctx), ReminderSettings.minute(ctx)) + " 提醒记一笔"
+                            else "未开启",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = reminderOn,
+                        onCheckedChange = { on ->
+                            when {
+                                !on -> {
+                                    ReminderSettings.setEnabled(ctx, false)
+                                    reminderOn = false
+                                }
+                                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                                    == PackageManager.PERMISSION_GRANTED -> {
+                                    ReminderSettings.setEnabled(ctx, true)
+                                    reminderOn = true
+                                }
+                                else -> {
+                                    pendingEnable = true
+                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        },
+                    )
+                }
+                if (reminderOn) {
+                    TextButton(onClick = { showTimePicker = true }) { Text("修改提醒时间") }
+                    // 保活状态提示：HyperOS 省电策略可能推迟提醒，引导用户豁免电池优化
+                    if (ReminderSettings.aliveStatus(ctx) == "battery") {
+                        Text(
+                            "⚠️ 系统省电策略可能推迟提醒（小米设备常见）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        TextButton(onClick = { ReminderSettings.openBatterySettings(ctx) }) {
+                            Text("申请忽略电池优化")
+                        }
+                        TextButton(onClick = { ReminderSettings.openAutoStartPage(ctx) }) {
+                            Text("自启动管理（小米）")
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
-                Text("· 数据离线优先，联网自动同步\n· 删除账单：长按/点击账单卡片\n· 服务器地址在登录页修改", style = MaterialTheme.typography.bodyMedium)
+                Text("· 数据离线优先，联网自动同步\n· 服务器地址在登录页修改", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(16.dp))
                 TextButton(onClick = { confirmLogout = true }) {
                     Text("退出登录", color = MaterialTheme.colorScheme.error)
@@ -606,6 +676,26 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
             }
         },
     )
+    if (showTimePicker) {
+        val tpState = androidx.compose.material3.rememberTimePickerState(
+            initialHour = ReminderSettings.hour(ctx),
+            initialMinute = ReminderSettings.minute(ctx),
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("提醒时间") },
+            text = { androidx.compose.material3.TimePicker(state = tpState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    ReminderSettings.setTime(ctx, tpState.hour, tpState.minute)
+                    reminderOn = ReminderSettings.isEnabled(ctx)
+                    showTimePicker = false
+                }) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text("取消") } },
+        )
+    }
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },

@@ -1,5 +1,6 @@
 package com.lifecost.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -28,10 +31,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /** 登录/注册页：服务器地址 + 邮箱 + 密码 */
@@ -67,9 +73,20 @@ fun LoginScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         enterBlock(delayMs = 0) {
-            Text("💰", style = MaterialTheme.typography.displayLarge)
-            Spacer(Modifier.height(8.dp))
-            Text("LifeCost", style = MaterialTheme.typography.headlineMedium)
+            // 品牌药丸 Logo：樱→紫渐变，对应网页端 .brand-logo
+            Row(
+                modifier = Modifier
+                    .background(BrandBrush, RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("🌸", fontSize = 16.sp)
+                Spacer(Modifier.width(6.dp))
+                Text("LifeCost", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.5.sp)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("你的私人账本", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
             if (isRegister) "创建你的私人账本" else "登录你的私人账本",
             style = MaterialTheme.typography.bodyMedium,
