@@ -593,6 +593,7 @@ fun AddTransactionSheet(vm: MainViewModel, onDismiss: () -> Unit) {
 }
 
 // ==================== 设置 ====================
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
