@@ -25,5 +25,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 自动记账：监听微信/支付宝支付通知（需用户在系统设置授予通知使用权） -->
+        <service
+            android:name=".capture.AutoCaptureService"
+            android:exported="false"
+            android:label="LifeCost 自动记账"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

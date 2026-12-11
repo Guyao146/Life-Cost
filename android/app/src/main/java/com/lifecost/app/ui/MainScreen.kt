@@ -69,6 +69,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.lifecost.app.capture.AutoCaptureService
+import com.lifecost.app.capture.CapturePrefs
 import com.lifecost.app.data.AccountEntity
 import com.lifecost.app.data.CategoryEntity
 import com.lifecost.app.data.CategoryStatRow
@@ -598,6 +600,10 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
     var reminderOn by remember { mutableStateOf(ReminderSettings.isEnabled(ctx)) }
     var showTimePicker by remember { mutableStateOf(false) }
     var pendingEnable by remember { mutableStateOf(false) }
+    var captureMaster by remember { mutableStateOf(CapturePrefs.masterEnabled(ctx)) }
+    var listenerOk by remember { mutableStateOf(CapturePrefs.listenerEnabled(ctx)) }
+    var wechatOn by remember { mutableStateOf(CapturePrefs.wechatEnabled(ctx)) }
+    var alipayOn by remember { mutableStateOf(CapturePrefs.alipayEnabled(ctx)) }
 
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -615,7 +621,7 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
         title = { Text("设置") },
         text = {
             Column {
-                Text("LifeCost v1.1", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("LifeCost v1.2", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
                 // ---- 每日记账提醒（支持焦点通知的设备会显示为超级岛/状态栏胶囊）----
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -666,6 +672,62 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
                             Text("自启动管理（小米）")
                         }
                     }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                // ---- 自动记账（支付通知采集） ----
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动记账", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                !captureMaster -> "监听支付通知自动入账（未开启）"
+                                !listenerOk -> "需在系统设置授予「通知使用权」"
+                                else -> "微信/支付宝支付通知自动记一笔"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = captureMaster,
+                        onCheckedChange = { on ->
+                            captureMaster = on
+                            CapturePrefs.setMaster(ctx, on)
+                            if (on && !CapturePrefs.listenerEnabled(ctx)) {
+                                listenerOk = false
+                                AutoCaptureService.openListenerSettings(ctx)
+                            } else {
+                                listenerOk = CapturePrefs.listenerEnabled(ctx)
+                            }
+                        },
+                    )
+                }
+                if (captureMaster && !listenerOk) {
+                    TextButton(onClick = { AutoCaptureService.openListenerSettings(ctx) }) {
+                        Text("去授予「通知使用权」")
+                    }
+                }
+                if (captureMaster && listenerOk) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("微信", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(
+                            checked = wechatOn,
+                            onCheckedChange = { wechatOn = it; CapturePrefs.setWechat(ctx, it) },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("支付宝", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(
+                            checked = alipayOn,
+                            onCheckedChange = { alipayOn = it; CapturePrefs.setAlipay(ctx, it) },
+                        )
+                    }
+                    Text(
+                        "· 金额解析不了的通知会跳过，不会记错\n· 自动记账带「自动」前缀，方便核对",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("· 数据离线优先，联网自动同步\n· 服务器地址在登录页修改", style = MaterialTheme.typography.bodyMedium)

@@ -10,8 +10,8 @@ plugins {
 
 // 版本管理：升级 App 只需改这里（versionCode +1，versionName +0.1）
 // 签名固定不变 → 新 APK 直接覆盖安装，数据不丢
-val appVersionCode = 2
-val appVersionName = "1.1"
+val appVersionCode = 3
+val appVersionName = "1.2"
 
 // 签名配置（keystore 已固定在项目里，密码写在本地不入库的文件也行，个人项目直接内联）
 val keystoreProperties = Properties().apply {
