@@ -44,7 +44,7 @@ class AutoCaptureService : NotificationListenerService() {
             val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
 
-            val parsed = PaymentParser.parse(title, text) ?: return
+            val parsed = PaymentParser.parse(pkg, title, text) ?: return
 
             // 去重：同来源+同时间+同内容 只记一笔
             val key = "$pkg|${n.notification?.`when` ?: 0}|${parsed.amount}|${parsed.type}|${parsed.description.hashCode()}"

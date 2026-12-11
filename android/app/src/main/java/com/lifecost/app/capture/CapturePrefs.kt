@@ -4,20 +4,44 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 自动记账配置：总开关 + 数据来源开关 + 去重记录。
- * 独立 prefs 文件，不与提醒设置混用。
+ * 自动记账配置：总开关 + 来源分组开关 + 去重记录。
+ * 来源按"组"管理（京东系、手机银行都是多个包名一组），新增 App 只需改 GROUPS。
  */
 object CapturePrefs {
     private const val PREFS = "lifecost_capture"
 
     const val KEY_ENABLED = "capture_enabled"
-    const val KEY_WECHAT = "capture_wechat"
-    const val KEY_ALIPAY = "capture_alipay"
+    private const val KEY_GROUPS = "capture_groups"   // StringSet<groupId>
     private const val KEY_SEEN = "seen_keys"
 
-    private const val WECHAT_PKG = "com.tencent.mm"
-    private const val ALIPAY_PKG = "com.eg.android.AlipayGphone"
-    private const val MAX_SEEN = 200
+    /** 来源分组：id / 显示名 / 包名列表 */
+    data class SourceGroup(val id: String, val label: String, val packages: List<String>)
+
+    val BANK_PACKAGES = listOf(
+        "com.chinamworld.main",     // 中国银行
+        "com.icbc",                 // 工商银行
+        "com.android.bankabc",      // 农业银行
+        "com.ccb.ccbnetpay",        // 建设银行
+        "cmb.pb",                   // 招商银行
+        "com.cmb.pb",               // 招商银行（兼容）
+        "com.psbc",                 // 邮储银行
+        "com.spdbccc.app",          // 浦发信用卡
+        "com.citicbank.card",       // 中信银行
+        "com.ebank.cgbchina",       // 广发银行
+    )
+
+    val GROUPS = listOf(
+        SourceGroup("wechat", "微信", listOf("com.tencent.mm")),
+        SourceGroup("alipay", "支付宝", listOf("com.eg.android.AlipayGphone")),
+        SourceGroup("unionpay", "云闪付", listOf("com.unionpay")),
+        SourceGroup("mipay", "小米钱包", listOf("com.mipay.wallet")),
+        SourceGroup("meituan", "美团", listOf("com.sankuai.meituan")),
+        SourceGroup("jd", "京东/京东金融", listOf("com.jingdong.app.mall", "com.jd.jrapp")),
+        SourceGroup("bank", "手机银行", BANK_PACKAGES),
+    )
+
+    private const val DEFAULT_GROUPS = "wechat,alipay"
+    private const val MAX_SEEN = 300
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -29,25 +53,21 @@ object CapturePrefs {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
-    fun wechatEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_WECHAT, true)
+    /** 已启用的来源组 id 集合（默认仅微信+支付宝） */
+    fun enabledGroups(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_GROUPS, null)
+            ?: DEFAULT_GROUPS.split(",").toSet()
 
-    fun alipayEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ALIPAY, true)
-
-    fun setWechat(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_WECHAT, enabled).apply()
+    fun setGroupEnabled(context: Context, groupId: String, enabled: Boolean) {
+        val current = enabledGroups(context).toMutableSet()
+        if (enabled) current.add(groupId) else current.remove(groupId)
+        prefs(context).edit().putStringSet(KEY_GROUPS, current).apply()
     }
 
-    fun setAlipay(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ALIPAY, enabled).apply()
-    }
-
-    /** 该通知来源是否启用采集 */
-    fun isSourceEnabled(pkg: String, context: Context): Boolean = when (pkg) {
-        WECHAT_PKG -> wechatEnabled(context)
-        ALIPAY_PKG -> alipayEnabled(context)
-        else -> false
+    /** 该通知来源（包名）是否启用采集 */
+    fun isSourceEnabled(pkg: String, context: Context): Boolean {
+        val group = GROUPS.firstOrNull { pkg in it.packages } ?: return false
+        return group.id in enabledGroups(context)
     }
 
     /** 通知使用权是否已在系统设置里授予本应用 */

@@ -602,8 +602,7 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
     var pendingEnable by remember { mutableStateOf(false) }
     var captureMaster by remember { mutableStateOf(CapturePrefs.masterEnabled(ctx)) }
     var listenerOk by remember { mutableStateOf(CapturePrefs.listenerEnabled(ctx)) }
-    var wechatOn by remember { mutableStateOf(CapturePrefs.wechatEnabled(ctx)) }
-    var alipayOn by remember { mutableStateOf(CapturePrefs.alipayEnabled(ctx)) }
+    var captureGroups by remember { mutableStateOf(CapturePrefs.enabledGroups(ctx)) }
 
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -621,7 +620,7 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
         title = { Text("设置") },
         text = {
             Column {
-                Text("LifeCost v1.2", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("LifeCost v1.3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
                 // ---- 每日记账提醒（支持焦点通知的设备会显示为超级岛/状态栏胶囊）----
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -709,22 +708,21 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
                     }
                 }
                 if (captureMaster && listenerOk) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("微信", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        androidx.compose.material3.Switch(
-                            checked = wechatOn,
-                            onCheckedChange = { wechatOn = it; CapturePrefs.setWechat(ctx, it) },
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("支付宝", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        androidx.compose.material3.Switch(
-                            checked = alipayOn,
-                            onCheckedChange = { alipayOn = it; CapturePrefs.setAlipay(ctx, it) },
-                        )
+                    // 来源分组开关（动态渲染；默认仅微信+支付宝）
+                    CapturePrefs.GROUPS.forEach { g ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(g.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            androidx.compose.material3.Switch(
+                                checked = g.id in captureGroups,
+                                onCheckedChange = { on ->
+                                    CapturePrefs.setGroupEnabled(ctx, g.id, on)
+                                    captureGroups = CapturePrefs.enabledGroups(ctx)
+                                },
+                            )
+                        }
                     }
                     Text(
-                        "· 金额解析不了的通知会跳过，不会记错\n· 自动记账带「自动」前缀，方便核对",
+                        "· 手机银行需在银行 App 内开启动账提醒\n· 解析不了的通知会跳过，不会记错\n· 自动记账带「自动」前缀，方便核对",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
