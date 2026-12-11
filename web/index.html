@@ -474,7 +474,16 @@
   }
   .card.hero:hover { box-shadow: 0 8px 28px rgba(184, 77, 102, 0.35); }
   .card.hero .hlabel { font-size: 12px; opacity: 0.82; letter-spacing: 0.5px; }
-  .card.hero .hvalue { font-size: 24px; font-weight: 700; margin-top: 6px; letter-spacing: 0.3px; }
+  /* 数值字号随视口收缩：手机 390px 下三列仍放得下长数字 */
+  .card.hero .hvalue {
+    font-size: clamp(15px, 4.2vw, 24px);
+    font-weight: 700;
+    margin-top: 6px;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .card.hero .stat { min-width: 0; }
 
   /* ==================== 支出构成：环形图 + 图例 ==================== */
   .donut-wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
