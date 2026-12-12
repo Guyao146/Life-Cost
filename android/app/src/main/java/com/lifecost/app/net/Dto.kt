@@ -17,29 +17,70 @@ data class AuthRequest(val email: String, val password: String)
 @Serializable
 data class AuthData(val token: String = "", val userId: Long = 0)
 
+@Serializable
+data class AuthStatus(val registrationOpen: Boolean = false)
+
+@Serializable
+data class PasswordChange(val currentPassword: String, val newPassword: String)
+
+@Serializable
+data class PasswordResult(val reloginRequired: Boolean)
+
+@Serializable
+data class MonthlyBudget(val month: String, val amount: Double?)
+
+@Serializable
+data class BudgetUpdate(val amount: Double?)
+
+// ---------- 网页扫码授权 ----------
+@Serializable
+data class QrLoginRequest(val id: String)
+
+@Serializable
+data class QrLoginDecision(val id: String, val approve: Boolean)
+
+@Serializable
+data class QrLoginInfo(
+    val status: String,
+    val expiresAt: String,
+    val verificationCode: String,
+    val origin: String = "https://cost.mcylyr.cn",
+    val browser: String = "网页浏览器",
+)
+
 // ---------- 实体（与后端 JSON 一致，字段可空以容错） ----------
+interface MetadataDto {
+    val id: Int
+    val sync_id: String?
+    val created_at: String
+    val updated_at: String
+    val is_deleted: Int
+}
+
 @Serializable
 data class AccountDto(
-    val id: Int = 0,
+    override val id: Int = 0,
     val name: String = "",
     val type: String = "cash",
     val balance: Double? = null,
     val initial_balance: Double? = null,
-    val is_deleted: Int = 0,
-    val created_at: String = "",
-    val updated_at: String = "",
-)
+    override val is_deleted: Int = 0,
+    override val created_at: String = "",
+    override val updated_at: String = "",
+    override val sync_id: String? = null,
+) : MetadataDto
 
 @Serializable
 data class CategoryDto(
-    val id: Int = 0,
+    override val id: Int = 0,
     val name: String = "",
     val type: String = "expense",
     val color: String = "#64748b",
-    val is_deleted: Int = 0,
-    val created_at: String = "",
-    val updated_at: String = "",
-)
+    override val is_deleted: Int = 0,
+    override val created_at: String = "",
+    override val updated_at: String = "",
+    override val sync_id: String? = null,
+) : MetadataDto
 
 @Serializable
 data class TransactionDto(
@@ -57,6 +98,8 @@ data class TransactionDto(
     val account_name: String? = null,
     val category_name: String? = null,
     val category_color: String? = null,
+    val account_sync_id: String? = null,
+    val category_sync_id: String? = null,
 )
 
 // ---------- 同步 ----------
@@ -87,13 +130,19 @@ data class PushRequest(
 @Serializable
 data class PushResult(
     val server_time: String = "",
+    val receiptCursor: Boolean = false,
     val accepted: Int = 0,
     val conflicts: Int = 0,
     val errors: List<PushError> = emptyList(),
+    val mappings: List<MetadataMapping> = emptyList(),
+    val receipts: Map<String, List<String>>? = null,
 )
 
 @Serializable
-data class PushError(val sync_id: String? = null, val error: String? = null)
+data class MetadataMapping(val kind: String, val sync_id: String, val id: Int)
+
+@Serializable
+data class PushError(val sync_id: String? = null, val error: String? = null, val kind: String? = null)
 
 // ---------- 交易写入 ----------
 @Serializable
@@ -110,14 +159,15 @@ data class TxUpsert(
 // ---------- 物品 ----------
 @Serializable
 data class ItemCategoryDto(
-    val id: Int = 0,
+    override val id: Int = 0,
     val name: String = "",
     val icon: String = "📦",
     val color: String = "#64748b",
-    val is_deleted: Int = 0,
-    val created_at: String = "",
-    val updated_at: String = "",
-)
+    override val is_deleted: Int = 0,
+    override val created_at: String = "",
+    override val updated_at: String = "",
+    override val sync_id: String? = null,
+) : MetadataDto
 
 @Serializable
 data class ItemDto(
@@ -137,6 +187,7 @@ data class ItemDto(
     val category_name: String? = null,
     val category_icon: String? = null,
     val category_color: String? = null,
+    val category_sync_id: String? = null,
 )
 
 @Serializable
@@ -144,6 +195,7 @@ data class ItemCheckDto(
     val id: Int = 0,
     val sync_id: String = "",
     val item_id: Int = 0,
+    val item_sync_id: String? = null,
     val date: String = "",
     val quantity: Double = 0.0,
     val note: String = "",

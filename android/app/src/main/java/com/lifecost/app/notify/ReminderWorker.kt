@@ -3,16 +3,20 @@ package com.lifecost.app.notify
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.lifecost.app.data.AppDatabase
+import com.lifecost.app.data.TokenStore
 import java.time.Duration
-import java.time.LocalDateTime
+import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,8 +31,18 @@ class ReminderWorker(
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         if (!ReminderSettings.isEnabled(ctx)) return Result.success()
-        FocusNotifications.postReminder(ctx)
-        ReminderSettings.scheduleNext(ctx) // 排下一班
+        try {
+            val session = TokenStore(ctx)
+            val owner = session.userId
+            if (owner > 0 && session.isLoggedIn) {
+                val db = AppDatabase.get(ctx, session.databaseName(owner))
+                if (!db.transactionDao().hasTransactionOn(LocalDate.now().toString()) &&
+                    session.userId == owner && ReminderSettings.isEnabled(ctx)
+                ) FocusNotifications.postReminder(ctx)
+            }
+        } finally {
+            ReminderSettings.scheduleNext(ctx)
+        }
         return Result.success()
     }
 }
@@ -57,11 +71,11 @@ object ReminderSettings {
         hour: Int = hour(context),
         minute: Int = minute(context),
     ) {
-        prefs(context).edit()
-            .putBoolean(KEY_ENABLED, enabled)
-            .putInt(KEY_HOUR, hour)
-            .putInt(KEY_MINUTE, minute)
-            .apply()
+        prefs(context).edit {
+            putBoolean(KEY_ENABLED, enabled)
+            putInt(KEY_HOUR, hour)
+            putInt(KEY_MINUTE, minute)
+        }
         if (enabled) scheduleNext(context)
         else WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
@@ -74,9 +88,10 @@ object ReminderSettings {
     /** 排下一次到点 */
     fun scheduleNext(context: Context) {
         if (!isEnabled(context)) return
-        val now = LocalDateTime.now()
-        var next = now.toLocalDate().atTime(hour(context), minute(context))
-        if (!next.isAfter(now)) next = next.plusDays(1)
+        val now = ZonedDateTime.now()
+        val time = java.time.LocalTime.of(hour(context), minute(context))
+        var next = now.toLocalDate().atTime(time).atZone(now.zone)
+        if (!next.isAfter(now)) next = now.toLocalDate().plusDays(1).atTime(time).atZone(now.zone)
         val request = OneTimeWorkRequestBuilder<ReminderWorker>()
             .setInitialDelay(Duration.between(now, next).toMillis(), TimeUnit.MILLISECONDS)
             .build()
@@ -99,21 +114,14 @@ object ReminderSettings {
         "normal" // API 不可用的极端情况按放行处理
     }
 
-    /** ② 引导：跳到系统"忽略电池优化"授权页（用户手动确认，非静默提权） */
     fun openBatterySettings(context: Context) {
         try {
             context.startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:" + context.packageName))
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         } catch (_: Exception) {
-            // 个别 ROM 砍掉了该 action，退回常规电池优化列表
-            try {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Exception) {
-                // 放弃，用户可手动前往 设置 → 省电与电池
-            }
+            return
         }
     }
 
@@ -124,7 +132,7 @@ object ReminderSettings {
             "com.miui.permcenter.autostart.AutoStartManagementActivity",
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-            .setData(Uri.parse("package:" + context.packageName))
+            .setData("package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(miui)

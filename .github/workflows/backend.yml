@@ -1,0 +1,24 @@
+name: Backend checks
+on:
+  push:
+    paths: ['backend/**', 'web/**', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['backend/**', 'web/**', '.github/workflows/backend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: backend
+      - run: npm test
+        working-directory: backend
+      - run: node --check web/app.js
+      - run: npm run test:web
+        working-directory: backend

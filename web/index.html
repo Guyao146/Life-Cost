@@ -16,7 +16,8 @@
     --surface-high: #ffffff;
     --text: #1a1a1e;
     --text-soft: #4a4a52;
-    --muted: #8b8b95;
+    --muted: #646470;
+    color-scheme: light dark;
     --heading: #14141a;
     --accent: #b84d66;
     --accent-strong: #a03f57;
@@ -42,7 +43,7 @@
       --surface-high: #242428;
       --text: #e8e8ee;
       --text-soft: #b0b0b8;
-      --muted: #74747e;
+      --muted: #b6b6c2;
       --heading: #f0f0f4;
       --accent: #ef9aab;
       --accent-strong: #f4b3c3;
@@ -264,7 +265,7 @@
     transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
     will-change: transform;
   }
-  button:hover:not(:disabled) {
+  button:hover:not(:disabled):where(:not(.chip, .tabs button, .type-tabs button)) {
     transform: translateY(-2px);
     box-shadow: var(--shadow-hover);
     background: var(--accent-strong);
@@ -302,7 +303,7 @@
     box-shadow: none;
   }
   .type-tabs button.active-expense { background: #dc2626; color: #fff; }
-  .type-tabs button.active-income { background: #16a34a; color: #fff; }
+  .type-tabs button.active-income { background: #13793a; color: #fff; }
 
   /* 分类芯片：全圆 */
   .chips { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -543,6 +544,111 @@
   .switch-auth a { color: var(--accent); cursor: pointer; transition: color var(--motion-fast) var(--ease-out); }
   .switch-auth a:hover { color: var(--accent-strong); }
 
+  .login-box { max-width: 400px; padding: 32px; }
+  .login-box .sub { margin-bottom: 22px; }
+  .auth-tabs { gap: 4px; display: flex; padding: 4px; background: var(--surface-soft); border-radius: 12px; margin-bottom: 22px; }
+  .auth-tabs button, .auth-tabs button:hover:not(:disabled) {
+    flex: 1; background: transparent; color: var(--text-soft); font-weight: 500;
+    padding: 9px 4px; font-size: 14px; transform: none; box-shadow: none;
+  }
+  .auth-tabs button.active, .auth-tabs button.active:hover:not(:disabled) {
+    background: var(--surface-high); color: var(--accent-strong); font-weight: 650; box-shadow: var(--shadow);
+  }
+  .switch-auth button { background: transparent !important; color: var(--accent); font-size: inherit; padding: 4px 6px; }
+  .qr-login { text-align: center; }
+  .qr-frame {
+    width: min(212px, 100%); aspect-ratio: 1; margin: 0 auto 16px; display: grid; place-items: center;
+    border-radius: 16px; border: 1px solid var(--border); background: var(--surface); overflow: hidden;
+  }
+  .qr-frame img { display: block; width: 100%; }
+  .qr-frame svg { width: 58px; color: var(--accent-line); }
+  .qr-code { font-weight: 700; color: var(--heading); letter-spacing: .18em; font-variant-numeric: tabular-nums; }
+  .qr-hint { font-size: 14px; line-height: 1.65; margin-bottom: 10px; color: var(--text-soft); }
+  .qr-footer, .section-title { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .qr-footer { margin-top: 20px; justify-content: center; min-height: 36px; }
+  .qr-footer button { font-size: 13px; padding: 8px 12px; }
+  .section-title { margin-bottom: 12px; }
+  .section-title .title { margin-bottom: 0; }
+  .modal-box { max-height: calc(100dvh - 40px); overflow-y: auto; }
+  .sync-ind.error { background: #dc2626; }
+  .tx-main .name { overflow-wrap: anywhere; }
+  .tx-amount { font-variant-numeric: tabular-nums; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .tools button, button.small { padding: 8px 12px; font-size: 13px; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .controls > * { min-width: 0; }
+  .filter-row input[type="search"] { flex: 2; min-width: 176px; }
+  .tx-item .tools { gap: 4px; }
+  .tx-item .tools button { padding: 7px 9px; }
+  .tx-item .sub.detail { white-space: normal; line-height: 1.65; overflow-wrap: anywhere; }
+  .budget-track { background: var(--surface-soft); height: 10px; border-radius: 10px; overflow: hidden; margin: 14px 0 10px; }
+  .budget-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .budget-track.warning > span { background: #d97706; }
+  .budget-track:is(.reached, .over) > span { background: #dc2626; }
+  .budget-amount { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .budget-editor { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .budget-editor input { flex: 1; min-width: 140px; }
+  .month-bars { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  button.month-col, button.month-col:hover:not(:disabled) {
+    background: var(--surface); color: var(--text-soft); border-radius: 9px; box-shadow: none; padding: 9px 2px;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 8px; font-size: 12px;
+  }
+  button.month-col:last-child, button.month-col:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
+  .month-pair { height: 100px; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
+  .month-pair > span { width: min(26%, 16px); border-radius: 4px 4px 0 0; }
+  .month-pair > span:first-child, .legend-dot.positive { background: #21965f; }
+  .month-pair > span:last-child, .legend-dot.negative { background: #cc5266; }
+  .settings-grid { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-grid button { font-size: 14px; padding: 12px 4px; }
+  .small-note { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.7; }
+  .tx-amount, .budget-amount, .legend-item, .donut-total { overflow-wrap: anywhere; }
+  .donut-total { text-align: center; max-width: 94px; }
+  .modal-box .title { overflow-wrap: anywhere; }
+  body:has(.modal-mask) { overflow: hidden; }
+  .card.hero .hvalue { white-space: normal; overflow-wrap: anywhere; }
+  .card.hero .stat { min-width: min(100%, 90px); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  @media (max-width: 620px) {
+    .container { padding: 6px 12px 32px; }
+    .card { padding: 16px; margin-bottom: 14px; }
+    .login-box { margin: 0 auto; padding: 24px 20px; }
+    .login-form { padding: 32px 16px; }
+    .topbar { flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+    .topbar > div { flex-wrap: wrap; gap: 6px !important; flex: 1; justify-content: flex-end; }
+    .topbar button { padding: 8px !important; font-size: 13px; white-space: nowrap; }
+    .topbar h2 { font-size: 17px !important; }
+    .sync-dot { display: none; }
+    .tabs button { padding: 10px 8px; }
+    .tx-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; gap: 6px; padding: 12px 0; }
+    .tx-item .tx-main { grid-column: 2 / -1; }
+    .tx-item .tx-amount { grid-column: 1 / 3; font-size: 16px; }
+    .tx-item .tx-icon { width: 36px; height: 36px; }
+    .tx-item .tx-main:first-child { grid-column: 1 / 3; }
+    .tx-item .tx-main:first-child + .tx-amount { grid-column: 3 / -1; }
+    .tx-item .tx-main + button { grid-column: 2; justify-self: end; }
+    .tx-item .tools { grid-column: 3 / -1; justify-content: flex-end; }
+    .tx-item.inventory-row .tools { grid-column: 1 / -1; }
+    .tx-item .tools button { padding: 8px; }
+    .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .controls > *, .filter-row input, .filter-row select { font-size: 14px; padding: 10px 9px; }
+    .filter-row input[type="search"] { min-width: 142px; }
+    .month-bars { gap: 4px; }
+    .section-title .title { font-size: 16px; }
+    .budget-editor .tools { gap: 5px; }
+    button.month-col { font-size: 11px; }
+    .tx-item .tx-main:first-child + .tools { grid-column: 3 / -1; }
+    .row { gap: 8px; }
+    .modal-mask { padding: 12px; }
+    .chip { padding: 8px 12px; }
+    .card.hero .stat { min-width: 76px; }
+  }
+  @media (prefers-color-scheme: dark) {
+    .modal-box button:not([class]), .budget-editor button:not([class]) { color: var(--page); }
+    .income { color: #69db9b; }
+    .msg.ok { color: #69db9b; }
+    .expense, button.danger-ghost, .msg.err, .badge-expired { color: #ff9292; }
+    .badge-expiring { color: #ffcd74; }
+  }
   /* ==================== reduced motion ==================== */
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
@@ -556,7 +662,7 @@
 </style>
 </head>
 <body>
-<div x-data="app()" x-init="init()" x-cloak>
+<div x-data="app()" x-cloak>
 
   <!-- ============ 登录/注册（桌面分栏） ============ -->
   <template x-if="!token">
@@ -571,7 +677,7 @@
           <ul class="brand-features fade-up" style="animation-delay:140ms">
             <li><span class="fi">📒</span>收支明细，一眼看懂</li>
             <li><span class="fi">📦</span>家庭物品，随手盘点</li>
-            <li><span class="fi">☁️</span>多端同步，永不丢失</li>
+            <li><span class="fi">☁️</span>手机与网页同步更新</li>
           </ul>
         </div>
         <!-- 飘落樱花（reduced-motion 下自动停用） -->
@@ -583,22 +689,43 @@
       </div>
       <div class="login-form">
         <div class="login-box card fade-up" style="animation-delay:80ms">
-          <h1>登录</h1>
-          <p class="sub" x-text="authMode === 'login' ? '登录你的私人账本' : '创建你的私人账本'"></p>
-          <div class="msg err" x-show="authMsg" x-text="authMsg"></div>
-          <div class="field">
-            <label>邮箱</label>
-            <input type="email" x-model="authEmail" placeholder="you@example.com" @keydown.enter="submit()">
+          <h1 x-text="authMode === 'register' ? '创建账号' : '登录 LifeCost'"></h1>
+          <p class="sub" x-text="authMode === 'register' ? '创建你的私人账本' : '查看账单与家庭库存'"></p>
+          <div class="auth-tabs" x-show="authMode !== 'register'" role="group" aria-label="登录方式">
+            <button :class="{active: authMode === 'login'}" :aria-pressed="authMode === 'login'" :disabled="authLoading" @click="switchAuth('login')">密码登录</button>
+            <button :class="{active: authMode === 'qr'}" :aria-pressed="authMode === 'qr'" :disabled="authLoading" @click="switchAuth('qr')">手机扫码</button>
           </div>
-          <div class="field">
-            <label>密码（注册需至少 6 位）</label>
-            <input type="password" x-model="authPassword" placeholder="••••••" @keydown.enter="submit()">
+          <div class="msg err" x-show="authMsg" x-text="authMsg" role="alert"></div>
+          <div class="msg ok" x-show="authNotice" x-text="authNotice" role="status"></div>
+          <form x-show="authMode !== 'qr'" @submit.prevent="submitAuth()">
+            <div class="field">
+              <label for="email">邮箱</label>
+              <input id="email" type="email" x-model="authEmail" placeholder="you@example.com" autocomplete="username" required>
+            </div>
+            <div class="field">
+              <label for="password" x-text="authMode === 'register' ? '密码（至少 8 个字符）' : '密码'"></label>
+              <input id="password" type="password" x-model="authPassword" placeholder="••••••" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" required>
+            </div>
+            <button type="submit" class="btn-full btn-grad" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
+            <p class="switch-auth" x-show="registrationOpen">
+              <span x-text="authMode === 'login' ? '还没有账号？' : '已有账号？'"></span>
+              <button type="button" :disabled="authLoading" @click="switchAuth(authMode === 'login' ? 'register' : 'login')" x-text="authMode === 'login' ? '立即注册' : '去登录'"></button>
+            </p>
+          </form>
+          <div class="qr-login" x-show="authMode === 'qr'">
+            <div class="qr-frame">
+              <template x-if="qrImage"><img :src="qrImage" alt="LifeCost 网页登录二维码"></template>
+              <svg x-show="!qrImage" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 0v4h3m4-7v1m0 5v1"/>
+              </svg>
+            </div>
+            <p class="qr-hint" role="status" x-text="qrStatus"></p>
+            <p x-show="qrCode">核对码　<span class="qr-code" x-text="qrCode"></span></p>
+            <div class="qr-footer">
+              <span class="muted" x-show="qrSeconds" x-text="qrSeconds + ' 秒后失效'"></span>
+              <button class="ghost" :disabled="qrLoading" @click="startQr()">刷新二维码</button>
+            </div>
           </div>
-          <button class="btn-full" @click="submit()" :disabled="authLoading" x-text="authLoading ? '请稍候…' : (authMode === 'login' ? '登录' : '注册并登录')"></button>
-          <p class="switch-auth" x-show="registrationOpen">
-            <span x-show="authMode === 'login'">还没有账号？<a @click="authMode='register'; authMsg=''">立即注册</a></span>
-            <span x-show="authMode === 'register'">已有账号？<a @click="authMode='login'; authMsg=''">去登录</a></span>
-          </p>
         </div>
       </div>
     </div>
@@ -610,17 +737,20 @@
       <div class="topbar">
         <h2 style="font-size:22px;color:var(--heading)">💰 LifeCost</h2>
         <div style="display:flex; align-items:center; gap:12px;">
-          <span class="sync-dot"><span class="sync-ind" :class="syncing ? 'busy' : 'ok'"></span><span x-text="syncLabel"></span></span>
-          <button class="btn-grad" style="padding:9px 18px;" @click="showTxForm = true; formMsg = ''">＋ 记一笔</button>
+          <span class="sync-dot"><span class="sync-ind" :class="syncing ? 'busy' : (syncLabel === '同步失败' ? 'error' : 'ok')"></span><span x-text="syncLabel"></span></span>
+          <button class="btn-grad" style="padding:9px 18px;" @click="openTransaction()">＋ 记一笔</button>
           <button class="ghost" style="padding:8px 14px;" @click="fullSync()" :disabled="syncing" x-text="syncing ? '同步中…' : '刷新'"></button>
           <button class="ghost" style="padding:8px 14px;" @click="logout()">退出</button>
         </div>
       </div>
 
+      <div class="msg err" x-show="syncLabel === '同步失败'" role="alert">同步失败，请检查网络后刷新。</div>
+      <div class="msg err" x-show="downloadError" x-text="downloadError" role="alert"></div>
       <div class="tabs">
         <button :class="tab === 'list' && 'active'" @click="tab = 'list'">账单</button>
         <button :class="tab === 'stats' && 'active'" @click="tab = 'stats'; loadStats()">统计</button>
         <button :class="tab === 'inv' && 'active'" @click="tab = 'inv'; loadInventory()">库存</button>
+        <button :class="tab === 'settings' && 'active'" @click="tab = 'settings'; loadTrash()">管理</button>
       </div>
 
       <!-- ============ 账单页 ============ -->
@@ -634,31 +764,60 @@
             </div>
           </div>
 
-          <div class="filter-row">
-            <select x-model.number="filter.account_id" @change="loadTransactions()">
+          <div class="controls">
+            <select aria-label="按账户筛选" x-model.number="filter.account_id" @change="loadTransactions()">
               <option :value="0">全部账户</option>
               <template x-for="a in accounts" :key="a.id">
-                <option :value="a.id" x-text="a.name"></option>
+                <option :value="a.id" :selected="a.id === filter.account_id" x-text="a.name"></option>
               </template>
             </select>
-            <input type="month" x-model="filter.month" @change="loadTransactions()">
+            <input aria-label="账单月份" type="month" x-model="filter.month" @change="loadTransactions()">
+            <select aria-label="按收支筛选" x-model="filter.type" @change="filter.category_id = 0; loadTransactions()">
+              <option value="">全部收支</option><option value="expense">支出</option><option value="income">收入</option>
+            </select>
+            <select aria-label="按账单分类筛选" x-model.number="filter.category_id" @change="loadTransactions()">
+              <option :value="0">全部分类</option>
+              <template x-for="category in filterCategories" :key="category.id">
+                <option :value="category.id" :selected="category.id === filter.category_id" x-text="category.name"></option>
+              </template>
+            </select>
+          </div>
+          <div class="filter-row">
+            <input type="search" aria-label="搜索账单" placeholder="备注、#标签、账户或分类" maxlength="100" x-model="filter.q" @input.debounce.250ms="loadTransactions()">
+            <div class="tools">
+              <button class="ghost" @click="filter.month = ''; loadTransactions()">全部月份</button>
+              <button class="ghost" @click="resetFilter()">重置</button>
+            </div>
           </div>
 
           <div class="card">
-            <div class="title" x-text="filterMonthLabel + ' 明细'"></div>
-            <div class="empty" x-show="transactions.length === 0"><div class="empty-emoji">🌸</div>本月还没有记录<br>点右上角「＋ 记一笔」开始</div>
+            <div class="section-title">
+              <div class="title" x-text="filterMonthLabel + ' 明细'"></div>
+              <div class="tools">
+                <span class="muted" role="status" x-text="loadingList ? '查询中…' : '共 ' + summary.count + ' 笔'"></span>
+                <button class="ghost" :disabled="downloading || loadingList || !summary.count" @click="download('csv')"
+                  x-text="downloading ? '导出中…' : '导出筛选结果'"></button>
+              </div>
+            </div>
+            <div class="msg err" role="alert" x-show="listError" x-text="listError"></div>
+            <div class="empty" x-show="!loadingList && !listError && !transactions.length"><div class="empty-emoji">🌸</div>当前筛选下还没有记录<br>点右上角「＋ 记一笔」开始</div>
             <template x-for="(t, i) in transactions" :key="t.id">
-              <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
-                <div class="tx-icon" :style="'background:' + t.category_color" x-text="catEmoji(t.category_name)"></div>
+              <div class="tx-item fade-up" :style="'animation-delay:' + Math.min(i * 30, 150) + 'ms'">
+                <div class="tx-icon" :style="{backgroundColor: t.category_color}" x-text="catEmoji(t.category_name)"></div>
                 <div class="tx-main">
                   <div class="name" x-text="t.category_name"></div>
-                  <div class="sub" x-text="[t.date, t.account_name, t.description].filter(Boolean).join(' · ')"></div>
+                  <div class="sub detail" x-text="[t.date, t.account_name, t.description].filter(Boolean).join(' · ')"></div>
                 </div>
                 <div class="tx-amount" :class="t.type" x-text="(t.type === 'income' ? '+' : '-') + fmt(t.amount)"></div>
-                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="startEditTx(t)">编辑</button>
-                <button class="danger-ghost" @click="deleteTransaction(t.id)">删除</button>
+                <div class="tools">
+                  <button class="ghost" @click="startEditTx(t)">编辑</button>
+                  <button class="ghost" @click="openTransaction(t)">再记一笔</button>
+                  <button class="danger-ghost" :disabled="saving" @click="removeRecord('transactions', t)">删除</button>
+                </div>
               </div>
             </template>
+            <button class="ghost btn-full" x-show="transactions.length < summary.count" :disabled="loadingList"
+              @click="loadTransactions(true)" x-text="loadingList ? '加载中…' : '加载更多（已显示 ' + transactions.length + ' 笔）'"></button>
           </div>
         </div>
       </template>
@@ -666,6 +825,7 @@
       <!-- ============ 统计页 ============ -->
       <template x-if="tab === 'stats'">
         <div class="fade-up">
+          <div class="msg err" role="alert" x-show="statsError" x-text="statsError"></div>
           <div class="card hero">
             <div class="row" style="align-items:flex-end;">
               <div class="stat"><div class="hlabel">收入</div><div class="hvalue" x-text="'+' + fmt(statsSummary.income)"></div></div>
@@ -675,9 +835,66 @@
           </div>
 
           <div class="filter-row">
-            <input type="month" x-model="statsMonth" @change="loadStats()">
+            <input aria-label="统计月份" type="month" x-model="statsMonth" :disabled="budgetSaving" @change="loadStats()">
+            <button class="ghost small" @click="loadStats(todayStr().slice(0,7))" :disabled="budgetSaving">回到本月</button>
           </div>
 
+          <div class="muted" x-show="statsLoading" role="status">正在计算月度收支…</div>
+          <template x-if="report.month">
+            <div class="card">
+              <div class="section-title">
+                <h3 class="title">月度预算</h3>
+                <button class="ghost small" x-show="!budgetEditing"
+                  @click="budgetDraft = report.amount ?? ''; budgetError = ''; budgetEditing = true; $nextTick(() => $refs.budgetInput.focus())"
+                  x-text="report.amount ? '调整预算' : '设置预算'"></button>
+              </div>
+              <div :class="report.amount && 'budget-amount'" role="status">
+                <span :class="['over','reached'].includes(report.status) && 'expense'" x-text="budgetText"></span>
+              </div>
+              <template x-if="report.amount">
+                <div>
+                  <div class="budget-track" :class="report.status">
+                    <span :style="{width: Math.min(100, report.expense / report.amount * 100) + '%'}"></span>
+                  </div>
+                  <div class="section-title muted" style="margin-bottom:0">
+                    <span x-text="'已用 ¥' + fmt(report.expense) + ' / ¥' + fmt(report.amount)"></span>
+                    <span x-text="pct(report.expense, report.amount)"></span>
+                  </div>
+                </div>
+              </template>
+              <form class="budget-editor" x-show="budgetEditing" @submit.prevent="saveBudget()">
+                <input type="number" x-ref="budgetInput" inputmode="decimal" aria-label="月度预算金额" min="0.01" step="0.01" placeholder="每月支出上限（元）" x-model="budgetDraft" required>
+                <div class="tools">
+                  <button type="submit" :disabled="budgetSaving">保存预算</button>
+                  <button type="button" class="ghost" :disabled="budgetSaving" @click="budgetEditing = false; budgetError = ''">取消</button>
+                  <button type="button" class="danger-ghost" x-show="report.amount" :disabled="budgetSaving" @click="saveBudget(true)">移除</button>
+                </div>
+              </form>
+              <p class="small-note expense" role="alert" x-show="budgetError" x-text="budgetError"></p>
+            </div>
+          </template>
+          <template x-if="report.month">
+            <div class="card">
+              <div class="section-title">
+                <h3 class="title">近半年收支</h3>
+                <div class="tools muted"><span class="legend-dot positive"></span>收入<span class="legend-dot negative"></span>支出</div>
+              </div>
+              <div class="month-bars">
+                <template x-for="period in report.trend" :key="period.month">
+                  <button class="month-col" :disabled="budgetSaving" @click="loadStats(period.month)"
+                    :title="period.month + ' 收入 ¥' + fmt(period.income) + ' · 支出 ¥' + fmt(period.expense)"
+                    :aria-label="period.month + ' 月，收入 ' + fmt(period.income) + '，支出 ' + fmt(period.expense)">
+                    <span class="month-pair">
+                      <span :style="{height: (period.income ? Math.max(2, period.income / reportMax * 100) : 0) + '%'}"></span>
+                      <span :style="{height: (period.expense ? Math.max(2, period.expense / reportMax * 100) : 0) + '%'}"></span>
+                    </span>
+                    <span x-text="period.month.slice(2).replace('-', '/')"></span>
+                  </button>
+                </template>
+              </div>
+              <p class="small-note">点击月份查看当月预算和收支明细。</p>
+            </div>
+          </template>
           <div class="card">
             <div class="title">每日支出</div>
             <div class="empty" :class="trendTotal > 0 && 'hidden'"><div class="empty-emoji">🍃</div>本月暂无支出</div>
@@ -706,7 +923,7 @@
               <div class="donut-legend">
                 <template x-for="s in catStats" :key="'lg' + s.id">
                   <div class="legend-item">
-                    <span class="legend-dot" :style="'background:' + s.color"></span>
+                    <span class="legend-dot" :style="{backgroundColor: s.color}"></span>
                     <span x-text="catEmoji(s.name) + ' ' + s.name"></span>
                     <b>
                       <span x-text="fmt(s.total)"></span>
@@ -722,7 +939,7 @@
             <div class="title">账户余额</div>
             <template x-for="a in accounts" :key="a.id">
               <div class="tx-item">
-                <div class="tx-main"><div class="name" x-text="a.name"></div><div class="sub" x-text="a.type"></div></div>
+                <div class="tx-main"><div class="name" x-text="a.name"></div><div class="sub" x-text="'初始余额 ¥' + fmt(a.initial_balance)"></div></div>
                 <div class="tx-amount" x-text="fmt(a.balance)"></div>
               </div>
             </template>
@@ -748,7 +965,7 @@
             <div class="muted" :class="!invSummary.expiring.length && 'hidden'">
               <span class="badge-expiring">临期</span>
               <template x-for="i in invSummary.expiring" :key="'x'+i.id">
-                <span x-text="i.name + '(' + i.quantity + i.unit + '，剩' + i.days + '天) '"></span>
+                <span x-text="i.name + '（' + i.quantity + i.unit + '，' + (i.days === 0 ? '今天到期' : '剩 ' + i.days + ' 天') + '）'"></span>
               </template>
             </div>
             <div class="muted" :class="!invSummary.lowStock.length && 'hidden'">
@@ -761,38 +978,162 @@
 
           <!-- 筛选 -->
           <div class="filter-row">
-            <select x-model.number="invCategory" @change="loadInventory()">
+            <select aria-label="按物品分类筛选" x-model.number="invCategory" @change="loadInventory()">
               <option :value="0">全部分类</option>
               <template x-for="c in itemCategories" :key="c.id">
-                <option :value="c.id" x-text="c.icon + c.name"></option>
+                <option :value="c.id" :selected="c.id === invCategory" x-text="c.icon + c.name"></option>
               </template>
             </select>
+            <select aria-label="按库存状态筛选" x-model="invAlert" @change="loadInventory()">
+              <option value="">全部状态</option>
+              <option value="expired">已过期</option>
+              <option value="expiring">30 天内到期</option>
+              <option value="low">低库存</option>
+            </select>
+            <input type="search" aria-label="搜索物品" maxlength="100" placeholder="搜索名称、存放位置或备注" x-model="invQuery" @input.debounce.250ms="loadInventory()">
           </div>
 
           <!-- 物品列表 -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-              <div class="title" style="margin-bottom:0;" x-text="'物品清单 · 共 ' + invSummary.total + ' 种'"></div>
+              <div class="title" style="margin-bottom:0;" x-text="'物品清单 · 共 ' + invItems.length + ' 种'"></div>
               <button class="btn-grad" style="padding:8px 16px;font-size:14px" @click="startAddItem()">＋ 添加物品</button>
             </div>
-            <div class="empty" :class="invItems.length > 0 && 'hidden'"><div class="empty-emoji">📦</div>还没有物品，点右上角添加</div>
+            <div class="empty" :class="invItems.length > 0 && 'hidden'">
+              <div class="empty-emoji">📦</div>
+              <span x-text="invLoading ? '正在查询…' : (invQuery || invCategory || invAlert ? '没有符合筛选条件的物品' : '还没有物品，点右上角添加')"></span>
+            </div>
             <template x-for="(it, i) in invItems" :key="it.id">
-              <div class="tx-item fade-up" :style="'animation-delay:' + (i * 30) + 'ms'">
-                <div class="tx-icon" :style="'background:' + (it.category_color || '#64748b')" x-text="it.category_icon || '📦'"></div>
+              <div class="tx-item inventory-row fade-up" :style="'animation-delay:' + Math.min(i * 30, 150) + 'ms'">
+                <div class="tx-icon" :style="{backgroundColor: it.category_color || '#64748b'}" x-text="it.category_icon || '📦'"></div>
                 <div class="tx-main">
                   <div class="name" x-text="it.name"></div>
                   <div class="sub" x-text="[it.quantity + it.unit, it.location, it.category_name].filter(Boolean).join(' · ')"></div>
                   <div class="sub" x-show="it.expire_date" x-text="'保质期至 ' + it.expire_date"></div>
-                  <div class="sub" style="color:#dc2626" x-show="it.expire_date && it.expire_date < todayStr()" x-text="'已过期！'"></div>
+                  <div class="sub detail" x-show="it.note" x-text="it.note"></div>
+                  <span class="badge-expired" x-show="it.expire_date && it.expire_date < todayStr()">已过期</span>
+                  <span class="badge-low" x-show="it.threshold > 0 && it.quantity <= it.threshold">低库存</span>
                 </div>
-                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="checkSheet = it; checkQty = it.quantity">盘点</button>
-                <button class="ghost" style="padding:6px 12px;font-size:13px" @click="startEditItem(it)">编辑</button>
-                <button class="danger-ghost" @click="deleteItem(it.id)">删除</button>
+                <div class="tools">
+                  <button class="ghost" @click="openCheck(it)">盘点与历史</button>
+                  <button class="ghost" @click="startEditItem(it)">编辑</button>
+                  <button class="danger-ghost" :disabled="saving" @click="removeRecord('items', it)">删除</button>
+                </div>
               </div>
             </template>
           </div>
 
           <!-- 添加/编辑物品表单已收进弹窗（showItemForm） -->
+        </div>
+      </template>
+
+      <template x-if="tab === 'settings'">
+        <div class="fade-up">
+          <div class="card">
+            <div class="section-title">
+              <h3 class="title">记账账户</h3>
+              <button class="ghost small" @click="openSettings('accounts')">＋ 添加账户</button>
+            </div>
+            <template x-for="account in accounts" :key="account.id">
+              <div class="tx-item">
+                <div class="tx-main">
+                  <div class="name" x-text="account.name"></div>
+                  <div class="sub" x-text="'初始余额 ¥' + fmt(account.initial_balance)"></div>
+                </div>
+                <div class="tools">
+                  <span class="tx-amount" x-text="'¥' + fmt(account.balance)"></span>
+                  <button class="ghost" :aria-label="'编辑账户 ' + account.name" @click="openSettings('accounts', account)">编辑</button>
+                </div>
+              </div>
+            </template>
+          </div>
+          <div class="card">
+            <h3 class="title">分类与数据</h3>
+            <div class="settings-grid">
+              <button class="ghost" @click="openSettings('categories')">添加收支分类</button>
+              <button class="ghost" @click="openSettings('item-categories')">添加物品分类</button>
+              <button class="ghost" @click="download('json')" :disabled="downloading" x-text="downloading ? '导出中…' : '导出个人数据'"></button>
+              <button class="ghost" @click="openSettings('password')">修改登录密码</button>
+            </div>
+            <p class="small-note">个人数据以 JSON 格式下载，含账单、预算、账户、库存、盘点和回收站。只需要表格时，请在账单页筛选后导出 CSV。</p>
+          </div>
+          <div class="card">
+            <div class="section-title">
+              <h3 class="title">回收站</h3>
+              <button class="ghost small" :disabled="trashLoading" @click="loadTrash()">刷新回收站</button>
+            </div>
+            <div class="msg err" x-show="trashError" x-text="trashError" role="alert"></div>
+            <p class="muted" x-show="!trash.length && !trashError" x-text="trashLoading ? '正在加载…' : '暂无已删除的账单或物品'"></p>
+            <template x-for="record in trash" :key="record.kind + record.id">
+              <div class="tx-item">
+                <div class="tx-main">
+                  <div class="name" x-text="(record.kind === 'items' ? '物品 · ' : '账单 · ') + record.name"></div>
+                  <div class="sub detail" x-text="[record.date, record.account, record.description].filter(Boolean).join(' · ')"></div>
+                  <div class="sub" x-text="new Date(record.updated_at).toLocaleString('zh-CN') + ' 删除'"></div>
+                </div>
+                <div class="tools">
+                  <span class="tx-amount" x-text="record.kind === 'items' ? record.quantity + record.unit : (record.type === 'expense' ? '-' : '+') + fmt(record.amount)"></span>
+                  <button class="ghost" :disabled="saving" @click="restore(record)">恢复</button>
+                </div>
+              </div>
+            </template>
+            <button class="ghost btn-full" x-show="trashMore" :disabled="trashLoading" @click="loadTrash(true)">加载更多</button>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="preferences.kind">
+        <div class="modal-mask" @click.self="if (!saving) preferences = {}" @keydown.escape.window="if (!saving) preferences = {}">
+          <form class="card modal-box" role="dialog" aria-modal="true" aria-labelledby="settings-title" @submit.prevent="saveSettings()">
+            <h3 id="settings-title" class="title" x-text="preferences.kind === 'password' ? '修改登录密码' : (preferences.id ? '编辑' : '添加') + ({ accounts: '账户', categories: '收支分类', 'item-categories': '物品分类' })[preferences.kind]"></h3>
+            <template x-if="preferences.kind === 'password'">
+              <div>
+                <div class="field"><label for="current-password">当前密码</label>
+                  <input id="current-password" type="password" x-model="preferences.currentPassword" autocomplete="current-password" required></div>
+                <div class="field"><label for="new-password">新密码（至少 8 个字符）</label>
+                  <input id="new-password" type="password" x-model="preferences.newPassword" autocomplete="new-password" required></div>
+                <div class="field"><label for="repeat-password">再次输入新密码</label>
+                  <input id="repeat-password" type="password" x-model="preferences.repeatPassword" autocomplete="new-password" required></div>
+                <p class="msg">修改成功后，所有设备都需要重新登录。请先确认手机端已同步。</p>
+              </div>
+            </template>
+            <template x-if="preferences.kind !== 'password'">
+              <div>
+                <div class="field">
+                  <label for="entry-name">名称</label>
+                  <input id="entry-name" type="text" maxlength="50" required x-model="preferences.name">
+                </div>
+                <template x-if="preferences.kind === 'categories'">
+                  <div class="field">
+                    <label for="category-kind">收支类型</label>
+                    <select id="category-kind" x-model="preferences.type"><option value="expense">支出</option><option value="income">收入</option></select>
+                  </div>
+                </template>
+                <template x-if="preferences.kind === 'accounts'">
+                  <div>
+                    <div class="field">
+                      <label for="account-kind">账户类型</label>
+                      <select id="account-kind" x-model="preferences.type">
+                        <option value="cash">现金</option><option value="card">银行卡</option><option value="wechat">微信</option>
+                        <option value="alipay">支付宝</option><option value="other">其他</option>
+                        <template x-if="!['cash','card','wechat','alipay','other'].includes(preferences.type)"><option :value="preferences.type" selected x-text="preferences.type"></option></template>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="starting-balance">初始余额（元）</label>
+                      <input id="starting-balance" type="number" required step="0.01" x-model.number="preferences.initial_balance">
+                      <p class="small-note">当前余额会在初始余额基础上加上收入、减去支出。</p>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <div class="msg err" x-show="settingsError" role="alert" x-text="settingsError"></div>
+            <div class="tools">
+              <button type="button" class="ghost" :disabled="saving" @click="preferences = {}">取消</button>
+              <button type="submit" style="flex:1" :disabled="saving" x-text="saving ? '正在保存…' : (preferences.kind === 'password' ? '修改密码并退出' : '保存')"></button>
+            </div>
+          </form>
         </div>
       </template>
 
@@ -808,10 +1149,10 @@
               </div>
               <div class="field" style="flex:1; min-width:120px;">
                 <label>分类</label>
-                <select x-model.number="itemFormCat">
+                <select aria-label="物品分类" x-model.number="itemFormCat">
                   <option :value="0">请选择</option>
                   <template x-for="c in itemCategories" :key="c.id">
-                    <option :value="c.id" x-text="c.icon + c.name"></option>
+                    <option :value="c.id" :selected="c.id === itemFormCat" x-text="c.icon + c.name"></option>
                   </template>
                 </select>
               </div>
@@ -847,7 +1188,7 @@
             <div class="msg err" :class="!invMsg && 'hidden'" x-text="invMsg"></div>
             <div style="display:flex; gap:10px; margin-top:8px">
               <button class="ghost" @click="cancelEditItem()" x-text="editingItemId ? '取消编辑' : '取消'"></button>
-              <button style="flex:1" @click="addItem()" :disabled="itemForm.name.length === 0"
+              <button style="flex:1" @click="addItem()" :disabled="saving || itemForm.name.length === 0"
                 x-text="editingItemId ? '保存修改' : '添加到库存'"></button>
             </div>
           </div>
@@ -860,8 +1201,8 @@
           <div class="card modal-box">
             <div class="title">记一笔</div>
             <div class="type-tabs">
-              <button :class="form.type === 'expense' && 'active-expense'" @click="form.type = 'expense'">支出</button>
-              <button :class="form.type === 'income' && 'active-income'" @click="form.type = 'income'">收入</button>
+              <button :class="form.type === 'expense' && 'active-expense'" @click="setType('expense')">支出</button>
+              <button :class="form.type === 'income' && 'active-income'" @click="setType('income')">收入</button>
             </div>
             <div class="chips" style="margin:14px 0 16px;">
               <template x-for="c in categories.filter(c => c.type === form.type)" :key="c.id">
@@ -871,13 +1212,13 @@
             <div class="row">
               <div class="field" style="flex:2; min-width:140px;">
                 <label>金额</label>
-                <input type="number" step="0.01" min="0" x-model.number="form.amount" placeholder="0.00" @keydown.enter="addTransaction()">
+                <input aria-label="记账金额" type="number" step="0.01" min="0" x-model.number="form.amount" placeholder="0.00" @keydown.enter="addTransaction()">
               </div>
               <div class="field" style="flex:1; min-width:110px;">
                 <label>账户</label>
-                <select x-model.number="form.account_id">
+                <select aria-label="记账账户" x-model.number="form.account_id">
                   <template x-for="a in accounts" :key="a.id">
-                    <option :value="a.id" x-text="a.name"></option>
+                    <option :value="a.id" :selected="a.id === form.account_id" x-text="a.name"></option>
                   </template>
                 </select>
               </div>
@@ -888,7 +1229,7 @@
             </div>
             <div class="field">
               <label>备注（可选）</label>
-              <input type="text" x-model="form.description" placeholder="例：午饭" @keydown.enter="addTransaction()">
+              <input type="text" x-model="form.description" placeholder="例如 午饭 #出差" @keydown.enter="addTransaction()">
             </div>
             <div class="msg err" :class="!formMsg && 'hidden'" x-text="formMsg"></div>
             <div style="display:flex; gap:10px; margin-top:8px">
@@ -901,25 +1242,47 @@
 
       <!-- ============ 盘点弹窗 ============ -->
       <template x-if="checkSheet">
-        <div class="modal-mask" @click.self="checkSheet = null">
+        <div class="modal-mask" @click.self="if (!saving) checkSheet = null" @keydown.escape.window="if (!saving) checkSheet = null">
           <div class="card modal-box">
             <div class="title" x-text="'盘点：' + checkSheet.name"></div>
             <div class="muted" x-text="'当前库存：' + checkSheet.quantity + checkSheet.unit + '（' + (checkSheet.location || '未填写位置') + '）'"></div>
-            <div class="field" style="margin-top:12px">
-              <label>实际数量</label>
-              <input type="number" step="0.1" min="0" x-model.number="checkQty">
+            <div class="controls" style="grid-template-columns: 1fr 1.5fr; margin-top:14px">
+              <div class="field">
+                <label for="check-quantity">实际数量</label>
+                <input id="check-quantity" type="number" step="any" min="0" x-model.number="checkQty">
+              </div>
+              <div class="field">
+                <label for="check-date">盘点日期</label>
+                <input id="check-date" type="date" x-model="checkDate">
+              </div>
+            </div>
+            <div class="field">
+              <label for="check-note">盘点备注（可选）</label>
+              <input id="check-note" type="text" placeholder="如 补货 2 瓶" x-model="checkNote">
             </div>
             <div class="muted" x-show="checkSheet.expire_date" x-text="'保质期至 ' + checkSheet.expire_date"></div>
             <div style="display:flex; gap:8px; margin-top:8px">
-              <button class="ghost" @click="checkSheet = null">取消</button>
-              <button style="flex:1" @click="doCheck(checkSheet, checkQty)">确认盘点</button>
+              <button class="ghost" :disabled="saving" @click="checkSheet = null">取消</button>
+              <button style="flex:1" :disabled="saving" @click="doCheck(checkSheet, checkQty)">确认盘点</button>
             </div>
+            <div class="msg err" role="alert" x-show="invMsg" x-text="invMsg"></div>
+            <h3 class="title" style="margin-top:24px">盘点历史</h3>
+            <p class="muted" x-text="historyError || (historyLoading ? '正在加载…' : history.length ? '按日期显示最近 50 次盘点' : '还没有盘点记录')"></p>
+            <template x-for="row in history" :key="row.id">
+              <div class="tx-item">
+                <div class="tx-main">
+                  <div class="name" x-text="row.date"></div>
+                  <div class="sub detail" x-text="row.note"></div>
+                </div>
+                <span class="tx-amount" x-text="row.quantity + (checkSheet?.unit || '')"></span>
+              </div>
+            </template>
           </div>
         </div>
       </template>
       <!-- ============ 编辑交易弹窗 ============ -->
       <template x-if="editTx">
-        <div class="modal-mask" @click.self="editTx = null">
+        <div class="modal-mask" @click.self="if (!saving) editTx = null" @keydown.escape.window="if (!saving) editTx = null">
           <div class="card modal-box">
             <div class="title">编辑记录</div>
             <div class="type-tabs" style="margin-bottom:12px;">
@@ -938,9 +1301,9 @@
               </div>
               <div class="field" style="flex:1; min-width:110px;">
                 <label>账户</label>
-                <select x-model.number="editTxForm.account_id">
+                <select aria-label="修改账单账户" x-model.number="editTxForm.account_id">
                   <template x-for="a in accounts" :key="a.id">
-                    <option :value="a.id" x-text="a.name"></option>
+                    <option :value="a.id" :selected="a.id === editTxForm.account_id" x-text="a.name"></option>
                   </template>
                 </select>
               </div>
@@ -955,7 +1318,7 @@
             </div>
             <div style="display:flex; gap:8px; margin-top:8px">
               <button class="ghost" @click="editTx = null">取消</button>
-              <button style="flex:1" @click="saveEditTx()">保存修改</button>
+              <button style="flex:1" :disabled="saving" @click="saveEditTx()">保存修改</button>
             </div>
           </div>
         </div>
@@ -963,6 +1326,6 @@
     </div>
   </template>
 </div>
-<script src="app.js?v=20261211"></script>
+<script src="app.js?v=20261212-2"></script>
 </body>
 </html>

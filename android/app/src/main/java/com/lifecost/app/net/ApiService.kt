@@ -16,7 +16,18 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
-interface ApiService {
+interface SyncApi {
+    @POST("api/sync/pull")
+    suspend fun pull(@Header("Authorization") auth: String, @Body body: PullRequest): ApiEnvelope<SyncData>
+
+    @POST("api/sync/push")
+    suspend fun push(@Header("Authorization") auth: String, @Body body: PushRequest): ApiEnvelope<PushResult>
+}
+
+interface ApiService : SyncApi {
+    @GET("api/auth/status")
+    suspend fun status(): ApiEnvelope<AuthStatus>
+
     // 认证（无需 token）
     @POST("api/auth/register")
     suspend fun register(@Body body: AuthRequest): ApiEnvelope<AuthData>
@@ -24,15 +35,29 @@ interface ApiService {
     @POST("api/auth/login")
     suspend fun login(@Body body: AuthRequest): ApiEnvelope<AuthData>
 
+    @POST("api/auth/logout")
+    suspend fun logout(@Header("Authorization") auth: String): retrofit2.Response<Void>
+
+    @POST("api/auth/password")
+    suspend fun changePassword(@Header("Authorization") auth: String, @Body body: PasswordChange): ApiEnvelope<PasswordResult>
+
+    @GET("api/budgets/{month}")
+    suspend fun budget(@Header("Authorization") auth: String, @Path("month") month: String): ApiEnvelope<MonthlyBudget>
+
+    @PUT("api/budgets/{month}")
+    suspend fun setBudget(
+        @Header("Authorization") auth: String, @Path("month") month: String, @Body body: BudgetUpdate,
+    ): ApiEnvelope<MonthlyBudget>
+
+    @POST("api/auth/qr/inspect")
+    suspend fun inspectQrLogin(@Header("Authorization") auth: String, @Body body: QrLoginRequest): ApiEnvelope<QrLoginInfo>
+
+    @POST("api/auth/qr/decide")
+    suspend fun decideQrLogin(@Header("Authorization") auth: String, @Body body: QrLoginDecision): ApiEnvelope<QrLoginInfo>
+
     // 同步
     @POST("api/sync")
     suspend fun fullSync(@Header("Authorization") auth: String): ApiEnvelope<SyncData>
-
-    @POST("api/sync/pull")
-    suspend fun pull(@Header("Authorization") auth: String, @Body body: PullRequest): ApiEnvelope<SyncData>
-
-    @POST("api/sync/push")
-    suspend fun push(@Header("Authorization") auth: String, @Body body: PushRequest): ApiEnvelope<PushResult>
 
     // 账户/分类（在线模式直连服务器操作）
     @GET("api/accounts")
@@ -134,26 +159,21 @@ data class CategoryStatDto(
 )
 
 object ApiFactory {
-    private val json = Json {
+    const val BASE_URL = "https://cost.mcylyr.cn/"
+    internal val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
         encodeDefaults = true
     }
 
-    fun create(baseUrl: String, tokenProvider: () -> String): ApiService {
+    val service: ApiService by lazy {
         val client = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("Authorization", "Bearer " + tokenProvider())
-                    .build()
-                chain.proceed(req)
-            }
             .build()
 
-        return Retrofit.Builder()
-            .baseUrl(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")
+        Retrofit.Builder()
+            .baseUrl(BASE_URL)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()

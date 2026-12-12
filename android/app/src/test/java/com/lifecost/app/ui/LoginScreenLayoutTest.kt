@@ -4,6 +4,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,23 +19,46 @@ class LoginScreenLayoutTest {
     val compose = createComposeRule()
 
     @Test
+    fun closedRegistrationOnlyShowsCloudLogin() {
+        compose.setContent {
+            LifeCostTheme {
+                LoginScreen(onLogin = { _, _, _ -> Result.success(Unit) }, onLoggedIn = {}, registrationOpen = false)
+            }
+        }
+        compose.onNodeWithText("服务器地址").assertDoesNotExist()
+        compose.onNodeWithText("还没有账号？立即注册").assertDoesNotExist()
+        assertVerticalForm("密码", "登录")
+    }
+
+    @Test
+    fun scannerOnlyAcceptsLifeCostChallenges() {
+        val id = "a".repeat(43)
+        val target = "https://cost.mcylyr.cn/login/qr#$id"
+        assertEquals(id, qrLoginId(target))
+        assertNull(qrLoginId(target.dropLast(1)))
+        assertNull(qrLoginId("$target?other"))
+        assertNull(qrLoginId(target.replace(".cn/", ".cn.example.org/")))
+        assertNull(qrLoginId(target.replace("https:", "http:")))
+    }
+
+    @Test
     fun loginAndRegistrationControlsDoNotOverlap() {
         compose.setContent {
             LifeCostTheme {
                 LoginScreen(
-                    initialServer = "https://cost.mcylyr.cn",
-                    onLogin = { _, _, _, _ -> Result.success(Unit) },
+                    registrationOpen = true,
+                    onLogin = { _, _, _ -> Result.success(Unit) },
                     onLoggedIn = {},
                 )
             }
         }
         assertVerticalForm("密码", "登录")
         compose.onNodeWithText("还没有账号？立即注册").performClick()
-        assertVerticalForm("密码（至少 6 位）", "注册并登录")
+        assertVerticalForm("密码（至少 8 个字符）", "注册并登录")
     }
 
     private fun assertVerticalForm(passwordLabel: String, submitLabel: String) {
-        val labels = listOf("LifeCost", "你的私人账本", "服务器地址", "邮箱", passwordLabel, submitLabel)
+        val labels = listOf("LifeCost", "你的私人账本", "邮箱", passwordLabel, submitLabel)
         val bounds = labels.map { label ->
             compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
         }

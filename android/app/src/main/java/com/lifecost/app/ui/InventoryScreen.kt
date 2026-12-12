@@ -1,13 +1,10 @@
 package com.lifecost.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,22 +12,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +39,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,21 +53,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecost.app.data.ItemCategoryEntity
+import com.lifecost.app.data.ItemCheckEntity
 import com.lifecost.app.data.ItemWithInfo
+import kotlinx.coroutines.CancellationException
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
 /** 库存页：提醒区 + 物品清单 + 添加/盘点 */
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InventoryScreen(vm: MainViewModel) {
-    val items by vm.items.collectAsState()
+    val loadedItems by vm.items.collectAsState()
+    val items = loadedItems.orEmpty()
     val itemCategories by vm.itemCategories.collectAsState()
     val alerts by vm.invAlerts.collectAsState()
-    val invMsg by vm.inventoryMsg.collectAsState()
+    val saving by vm.saving.collectAsState()
 
-    var showAddSheet by remember { mutableStateOf(false) }
+    var editDraft by remember { mutableStateOf<ItemDraft?>(null) }
     var checkItem by remember { mutableStateOf<ItemWithInfo?>(null) }
     var deleteItem by remember { mutableStateOf<ItemWithInfo?>(null) }
+    var historyId by remember { mutableStateOf<Long?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -76,7 +84,7 @@ fun InventoryScreen(vm: MainViewModel) {
         // ---- 提醒区 ----
         if (alerts.expired.isNotEmpty() || alerts.expiring.isNotEmpty() || alerts.lowStock.isNotEmpty()) {
             item {
-                enterBlock {
+                EnterBlock {
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -87,11 +95,14 @@ fun InventoryScreen(vm: MainViewModel) {
 
                             AlertRow(
                                 label = "已过期", color = MaterialTheme.colorScheme.error,
-                                items = alerts.expired.map { it.name + "（剩" + expiredDays(it.expireDate) + "天）" },
+                                items = alerts.expired.map { it.name + "（已过期" + abs(expiringDays(it.expireDate)) + "天）" },
                             )
                             AlertRow(
                                 label = "临期", color = warningColor(),
-                                items = alerts.expiring.map { it.name + "（剩" + expiringDays(it.expireDate) + "天）" },
+                                items = alerts.expiring.map {
+                                    val days = expiringDays(it.expireDate)
+                                    it.name + if (days == 0) "（今天到期）" else "（剩 $days 天）"
+                                },
                             )
                             AlertRow(
                                 label = "低库存", color = MaterialTheme.colorScheme.primary,
@@ -105,20 +116,20 @@ fun InventoryScreen(vm: MainViewModel) {
 
         // ---- 顶部统计行 ----
         item {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column {
+                Column(Modifier.align(Alignment.CenterVertically)) {
                     Text("物品清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "共 ${alerts.total} 种",
+                        if (loadedItems == null) "正在读取…" else "共 ${items.size} 种",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Button(onClick = { showAddSheet = true }, shape = MaterialTheme.shapes.large) {
+                Button(onClick = { editDraft = ItemDraft() }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Filled.Inventory2, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("添加物品")
@@ -126,28 +137,24 @@ fun InventoryScreen(vm: MainViewModel) {
             }
         }
 
-        // ---- 错误提示 ----
-        if (invMsg.isNotEmpty()) {
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                ) {
-                    Text(
-                        invMsg, modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-        }
-
         // ---- 物品列表 ----
-        if (items.isEmpty()) {
-            item { EmptyHint("还没有物品\n点“添加物品”开始盘点") }
+        if (loadedItems != null && items.isEmpty()) {
+            item {
+                EmptyHint(
+                    if (itemCategories.isEmpty()) "暂无物品分类\n请先在设置中添加物品分类或刷新同步"
+                    else "还没有物品\n点“添加物品”开始盘点",
+                )
+            }
         } else {
-            itemsIndexed(items) { index, item ->
-                staggerEnter(index) {
-                    ItemRow(item, onCheck = { checkItem = item }, onDelete = { deleteItem = item })
+            itemsIndexed(items, key = { _, item -> item.localId }) { index, item ->
+                StaggerEnter(index) {
+                    ItemRow(
+                        item,
+                        onEdit = { editDraft = item.toItemDraft() },
+                        onCheck = { checkItem = item },
+                        onHistory = { historyId = item.localId },
+                        onDelete = { deleteItem = item },
+                    )
                 }
             }
         }
@@ -156,23 +163,40 @@ fun InventoryScreen(vm: MainViewModel) {
     }
 
     // ---- 添加物品弹窗 ----
-    if (showAddSheet) {
-        AddItemSheet(vm = vm, itemCategories = itemCategories, onDismiss = { showAddSheet = false })
+    editDraft?.let { draft ->
+        ItemSheet(
+            draft, itemCategories, saving,
+            onSave = { if (editDraft != null) vm.saveItem(it) { editDraft = null } },
+            onDismiss = { editDraft = null },
+        )
+    }
+    historyId?.let { localId ->
+        items.find { it.localId == localId }?.let { item ->
+            ItemHistoryDialog(vm, item, onDismiss = { historyId = null })
+        }
     }
     // ---- 盘点弹窗 ----
-    checkItem?.let { item -> CheckItemDialog(vm, item) { checkItem = null } }
+    checkItem?.let { item ->
+        CheckItemDialog(
+            item, saving,
+            onConfirm = { quantity, date ->
+                if (checkItem != null) vm.checkItem(item.localId, quantity, date) { checkItem = null }
+            },
+            onDismiss = { checkItem = null },
+        )
+    }
     // ---- 删除确认 ----
     deleteItem?.let { item ->
         AlertDialog(
-            onDismissRequest = { deleteItem = null },
+            onDismissRequest = { if (!saving) deleteItem = null },
             title = { Text("删除物品") },
-            text = { Text("${item.name}（${fmtQty(item.quantity, item.unit)}）的历史盘点记录会保留。") },
+            text = { Text("确认删除 ${item.name}（${fmtQty(item.quantity, item.unit)}）？历史盘点记录会保留。") },
             confirmButton = {
-                TextButton(onClick = { vm.deleteItem(item.localId); deleteItem = null }) {
+                TextButton(enabled = !saving, onClick = { vm.deleteItem(item.localId) { deleteItem = null } }) {
                     Text("删除", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { deleteItem = null }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { deleteItem = null }) { Text("取消") } },
         )
     }
 }
@@ -196,9 +220,17 @@ private fun AlertRow(label: String, color: Color, items: List<String>) {
 }
 
 // ==================== 物品行 ====================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Unit) {
-    val expired = item.expireDate != null && item.expireDate < MainViewModel.today()
+internal fun ItemRow(
+    item: ItemWithInfo,
+    onEdit: () -> Unit,
+    onCheck: () -> Unit,
+    onHistory: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val expiry = parseDay(item.expireDate.orEmpty())
+    val expired = expiry?.isBefore(LocalDate.now()) == true
     val low = item.threshold > 0 && item.quantity <= item.threshold
 
     Card(
@@ -210,13 +242,13 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.padding(14.dp),
+            Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
                     .size(42.dp)
-                    .background(Color(android.graphics.Color.parseColor(item.categoryColor ?: "#64748B")), MaterialTheme.shapes.medium),
+                    .background(categoryColor(item.categoryColor), MaterialTheme.shapes.medium),
                 contentAlignment = Alignment.Center,
             ) {
                 Text((item.categoryIcon ?: "📦"), color = Color.White, fontWeight = FontWeight.Bold)
@@ -233,190 +265,235 @@ private fun ItemRow(item: ItemWithInfo, onCheck: () -> Unit, onDelete: () -> Uni
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                item.expireDate?.let {
+                item.expireDate?.takeIf { it.isNotBlank() }?.let {
                     Text(
-                        "保质期至 $it" + (if (expired) " · 已过期！" else ""),
+                        if (expiry == null) "到期日期无效，请编辑" else "保质期至 $it" + (if (expired) " · 已过期！" else ""),
                         fontSize = 12.sp,
-                        color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (expired || expiry == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (low) {
                     Text("低库存预警", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
             }
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onEdit) { Text("编辑") }
             TextButton(onClick = onCheck) { Text("盘点") }
-            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = onHistory) { Text("盘点历史") }
+            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "删除物品", tint = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 // ==================== 添加物品 BottomSheet ====================
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun AddItemSheet(vm: MainViewModel, itemCategories: List<com.lifecost.app.data.ItemCategoryEntity>, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var quantity by remember { mutableStateOf("") }
-    var unit by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var expireDate by remember { mutableStateOf("") }
-    var threshold by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var categoryId by remember { mutableStateOf(0) }
-
-    val sheetState = rememberModalBottomSheetState()
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+internal fun ItemSheet(
+    initial: ItemDraft,
+    itemCategories: List<ItemCategoryEntity>,
+    saving: Boolean,
+    onSave: (ItemDraft) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    val error = draft.error(itemCategories)
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("添加物品", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-
-            // 分类 chips
+            Text(
+                if (initial.localId == null) "添加物品" else "编辑物品",
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemCategories.forEach { c ->
-                    val selected = categoryId == c.id
-                    Text(
-                        c.icon + " " + c.name,
-                        modifier = Modifier
-                            .clickable { categoryId = c.id }
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                RoundedCornerShape(50),
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                itemCategories.forEach { category ->
+                    FilterChip(
+                        selected = draft.categoryId == category.id,
+                        enabled = !saving,
+                        onClick = { draft = draft.copy(categoryId = category.id) },
+                        label = { Text("${category.icon} ${category.name}") },
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-
             OutlinedTextField(
-                value = name, onValueChange = { name = it },
+                value = draft.name, onValueChange = { draft = draft.copy(name = it) },
+                enabled = !saving,
                 label = { Text("物品名") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
-            Spacer(Modifier.height(8.dp))
-
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = quantity, onValueChange = { quantity = it },
+                    value = draft.quantity, onValueChange = { draft = draft.copy(quantity = it) },
+                    enabled = !saving,
                     label = { Text("数量") },
+                    isError = parseQuantity(draft.quantity) == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f), singleLine = true,
                 )
                 OutlinedTextField(
-                    value = unit, onValueChange = { unit = it },
+                    value = draft.unit, onValueChange = { draft = draft.copy(unit = it) },
+                    enabled = !saving,
                     label = { Text("单位") },
+                    placeholder = { Text("个") },
                     modifier = Modifier.weight(1f), singleLine = true,
                 )
             }
-            Spacer(Modifier.height(8.dp))
-
             OutlinedTextField(
-                value = location, onValueChange = { location = it },
+                value = draft.location, onValueChange = { draft = draft.copy(location = it) },
+                enabled = !saving,
                 label = { Text("存放位置（可选）") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
-            Spacer(Modifier.height(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = expireDate, onValueChange = { expireDate = it },
-                    label = { Text("保质期至（可选 YYYY-MM-DD）") },
-                    modifier = Modifier.weight(1f), singleLine = true,
-                )
-                OutlinedTextField(
-                    value = threshold, onValueChange = { threshold = it },
-                    label = { Text("低库存阈值（0=不提醒）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f), singleLine = true,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
             OutlinedTextField(
-                value = note, onValueChange = { note = it },
-                label = { Text("备注（可选）") },
+                value = draft.expireDate, onValueChange = { draft = draft.copy(expireDate = it) },
+                enabled = !saving,
+                label = { Text("保质期至（可选）") },
+                placeholder = { Text("YYYY-MM-DD") },
+                isError = draft.expireDate.isNotBlank() && parseDay(draft.expireDate) == null,
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
-            Spacer(Modifier.height(16.dp))
-
+            OutlinedTextField(
+                value = draft.threshold, onValueChange = { draft = draft.copy(threshold = it) },
+                enabled = !saving,
+                label = { Text("低库存阈值（留空或 0 不提醒）") },
+                isError = draft.thresholdValue == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            OutlinedTextField(
+                value = draft.note, onValueChange = { draft = draft.copy(note = it) },
+                enabled = !saving,
+                label = { Text("备注（可选）") },
+                modifier = Modifier.fillMaxWidth(), maxLines = 3,
+            )
+            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Button(
-                onClick = {
-                    vm.addItem(
-                        categoryId = categoryId,
-                        name = name,
-                        quantity = quantity.toDoubleOrNull() ?: 1.0,
-                        unit = unit,
-                        location = location,
-                        expireDate = expireDate.ifBlank { null },
-                        threshold = threshold.toDoubleOrNull() ?: 0.0,
-                        note = note,
-                    )
-                    onDismiss()
-                },
+                enabled = error == null && !saving,
+                onClick = { onSave(draft) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text("保存", fontSize = 16.sp) }
+            ) { Text(if (saving) "保存中…" else "保存", fontSize = 16.sp) }
         }
     }
 }
 
 // ==================== 盘点弹窗 ====================
 @Composable
-private fun CheckItemDialog(vm: MainViewModel, item: ItemWithInfo, onDismiss: () -> Unit) {
-    var qty by remember { mutableStateOf(item.quantity.toString()) }
+internal fun CheckItemDialog(
+    item: ItemWithInfo,
+    saving: Boolean,
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var quantity by remember(item.localId) { mutableStateOf(decimalText(item.quantity)) }
+    var date by remember(item.localId) { mutableStateOf(MainViewModel.today()) }
+    val validQuantity = parseQuantity(quantity) != null
+    val validDate = parseDay(date) != null
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("盘点：${item.name}") },
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("盘点物品") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(item.name, fontWeight = FontWeight.SemiBold)
                 Text(
                     "当前库存：${fmtQty(item.quantity, item.unit)}（${item.location.ifBlank { "未填写位置" }}）",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    value = qty, onValueChange = { qty = it },
+                    value = quantity, onValueChange = { quantity = it },
                     label = { Text("实际数量") },
+                    enabled = !saving,
+                    isError = !validQuantity,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(), singleLine = true,
                 )
+                if (!validQuantity) Text("数量必须为非负数", color = MaterialTheme.colorScheme.error)
+                OutlinedTextField(
+                    value = date, onValueChange = { date = it },
+                    label = { Text("盘点日期") },
+                    enabled = !saving,
+                    isError = !validDate,
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+                if (!validDate) Text("请填写有效日期 YYYY-MM-DD", color = MaterialTheme.colorScheme.error)
+                Text("确认后将更新当前库存并保存盘点记录。", style = MaterialTheme.typography.bodySmall)
                 item.expireDate?.let {
-                    Spacer(Modifier.height(8.dp))
                     Text("保质期至 $it", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                vm.checkItem(item.localId, qty.toDoubleOrNull() ?: item.quantity, MainViewModel.today())
-                onDismiss()
-            }) { Text("确认盘点") }
+            TextButton(
+                enabled = validQuantity && validDate && !saving,
+                onClick = { onConfirm(quantity, date) },
+            ) { Text(if (saving) "保存中…" else "确认盘点") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+private fun ItemHistoryDialog(vm: MainViewModel, item: ItemWithInfo, onDismiss: () -> Unit) {
+    var history by remember(item.historyItemId) { mutableStateOf<List<ItemCheckEntity>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(item.historyItemId, item.pendingSync, attempt) {
+        failed = false
+        history = null
+        try {
+            history = vm.itemCheckHistory(item)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("盘点历史") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(item.name, fontWeight = FontWeight.SemiBold)
+                when {
+                    failed -> {
+                        Text("读取盘点记录失败", color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { attempt++ }) { Text("重试") }
+                    }
+                    history == null -> Text("正在读取…")
+                    history.isNullOrEmpty() -> EmptyHint("暂无盘点记录\n确认盘点后可在这里查看")
+                    else -> {
+                        Text("按盘点日期倒序，最多显示 50 条", style = MaterialTheme.typography.bodySmall)
+                        history.orEmpty().forEach { check ->
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("${check.date} · ${fmtQty(check.quantity, item.unit)}", fontWeight = FontWeight.SemiBold)
+                                if (check.note.isNotBlank()) Text(check.note)
+                                if (check.pendingSync != 0) {
+                                    Text("未同步", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
 
 // ==================== 工具 ====================
-fun fmtQty(q: Double, unit: String): String = "${trimZero(q)}${unit}"
-
-private fun trimZero(n: Double): String = {
-    val r = Math.round(n * 100.0) / 100.0
-    if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()
-}()
-
-/** 过期天数（负数 = 已过期天数） */
-private fun expiredDays(date: String?): Int =
-    if (date == null) 0 else abs(java.time.Duration.between(java.time.LocalDate.now(), java.time.LocalDate.parse(date)).toDays().toInt())
+fun fmtQty(quantity: Double, unit: String): String = decimalText(quantity).ifEmpty { "—" } + unit
 
 /** 剩余天数 */
 private fun expiringDays(date: String?): Int =
-    if (date == null) 0 else java.time.Duration.between(java.time.LocalDate.now(), java.time.LocalDate.parse(date)).toDays().toInt()
+    parseDay(date.orEmpty())?.let { ChronoUnit.DAYS.between(LocalDate.now(), it).toInt() } ?: 0

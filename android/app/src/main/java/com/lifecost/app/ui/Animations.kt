@@ -17,10 +17,9 @@ import androidx.compose.runtime.Composable
 
 /**
  * 列表项错开入场：首次出现时淡入 + 上移 6dp，按 index 错开 40ms。
- * 用法：LazyColumn item { staggerEnter(index) { ItemRow(...) } }
  */
 @Composable
-fun staggerEnter(
+fun StaggerEnter(
     index: Int,
     content: @Composable () -> Unit,
 ) {
@@ -37,7 +36,7 @@ fun staggerEnter(
  * 容器轻入场：首次挂载时淡入 + 上移 6dp（用于卡片、区块，320ms）。
  */
 @Composable
-fun enterBlock(
+fun EnterBlock(
     delayMs: Int = 0,
     content: @Composable () -> Unit,
 ) {

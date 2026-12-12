@@ -27,12 +27,48 @@ function todayStr() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+function defaultFilter() {
+  return { account_id: 0, category_id: 0, month: todayStr().slice(0, 7), type: '', q: '' };
+}
+
+function filterQuery(filter) {
+  const params = new URLSearchParams();
+  if (filter.month) {
+    params.set('start', monthStart(filter.month));
+    params.set('end', monthEnd(filter.month));
+  }
+  for (const key of ['account_id', 'category_id', 'type', 'q']) {
+    if (filter[key]) params.set(key, filter[key]);
+  }
+  return params;
+}
+
 function app() {
+  let activeQr = null;
+  let pollTimer;
+  let countdown;
+  let requestVersion = 0;
+  let listVersion = 0;
+  let inventoryVersion = 0;
+  let statsVersion = 0;
+  let trashVersion = 0;
+  let transactionId;
+  let itemId;
+  const cancelSession = session => fetch('/api/auth/qr/cancel', {
+    method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(session),
+  }).catch(() => {});
+
   return {
     token: localStorage.getItem('lifecost_token') || '',
     // ---- 登录/注册 ----
     authMode: 'login',
-    registrationOpen: true,
+    registrationOpen: false,
+    qrImage: '',
+    qrCode: '',
+    qrSeconds: 0,
+    qrStatus: '',
+    qrLoading: false,
     authEmail: '',
     authPassword: '',
     authMsg: '',
@@ -42,10 +78,14 @@ function app() {
     categories: [],
     itemCategories: [],
     transactions: [],
+    loadingList: false,
+    listError: '',
     summary: { income: 0, expense: 0, net: 0, count: 0 },
     // ---- 页面状态 ----
     tab: 'list',
-    filter: { account_id: 0, month: todayStr().slice(0, 7) },
+    filter: defaultFilter(),
+    downloading: false,
+    downloadError: '',
     form: { type: 'expense', category_id: 0, account_id: 0, amount: null, date: todayStr(), description: '' },
     formMsg: '',
     saving: false,
@@ -53,13 +93,36 @@ function app() {
     statsMonth: todayStr().slice(0, 7),
     statsSummary: { income: 0, expense: 0, net: 0 },
     catStats: [],
-    statsTxs: [],
+    dailyExpenses: [],
+    statsError: '',
+    report: { trend: [] },
+    budgetDraft: '',
+    budgetEditing: false,
+    budgetError: '',
+    budgetSaving: false,
+    statsLoading: false,
+    trash: [],
+    trashLoading: false,
+    trashMore: false,
+    trashError: '',
+    preferences: {},
+    settingsError: '',
+    authNotice: '',
     // ---- 同步 ----
     syncing: false,
-    syncLabel: '已同步',
+    syncLabel: '正在连接',
 
     // ---- 库存 ----
     invCategory: 0,
+    invQuery: '',
+    invAlert: '',
+    invLoading: false,
+    history: [],
+    historyError: '',
+    historyLoading: false,
+    checkNote: '',
+    checkDate: '',
+    itemVersion: '',
     invItems: [],
     invSummary: { total: 0, expired: [], expiring: [], lowStock: [] },
     invMsg: '',
@@ -74,12 +137,25 @@ function app() {
     itemForm: { name: '', quantity: 1, unit: '个', location: '', expire_date: '', threshold: 0, note: '' },
 
     async init() {
-      // 读取服务器注册开关（失败时默认视为开放，不影响登录）
+      if (sessionStorage.getItem('lifecost_expired')) {
+        sessionStorage.removeItem('lifecost_expired');
+        this.authMsg = '登录已过期，请重新登录';
+      }
+      this.authNotice = sessionStorage.getItem('lifecost_notice') || '';
+      sessionStorage.removeItem('lifecost_notice');
+      window.addEventListener('storage', event => {
+        if ((event.key === null || event.key === 'lifecost_token') &&
+            (localStorage.getItem('lifecost_token') || '') !== this.token) location.reload();
+      });
+      window.addEventListener('pagehide', () => this.stopQr());
+      window.addEventListener('pageshow', event => {
+        if (event.persisted && this.authMode === 'qr' && !this.token) this.startQr();
+      });
       try {
         const res = await fetch(API + '/api/auth/status');
         const body = await res.json();
         if (body.code === 0) this.registrationOpen = !!body.data.registrationOpen;
-        if (!this.registrationOpen) this.authMode = 'login';
+        if (!this.registrationOpen && this.authMode === 'register') this.authMode = 'login';
       } catch (e) { /* 服务器不可达时不影响界面展示 */ }
       if (this.token) await this.fullSync();
     },
@@ -92,6 +168,19 @@ function app() {
     catEmoji,
     get expenseTotal() { return this.catStats.reduce((s, c) => s + c.total, 0); },
     get filterMonthLabel() { return this.filter.month || '全部'; },
+    get filterCategories() {
+      return this.categories.filter(category => !this.filter.type || category.type === this.filter.type);
+    },
+    get reportMax() {
+      return Math.max(0.01, ...(this.report?.trend || []).flatMap(period => [period.income, period.expense]));
+    },
+    get budgetText() {
+      if (!this.report?.amount) return '设置当月预算，在支出达到 80% 时提醒。';
+      const { remaining, status } = this.report;
+      if (status === 'over') return '已超支 ¥' + this.fmt(-remaining);
+      if (status === 'reached') return '预算已用完';
+      return (status === 'warning' ? '即将用完 · ' : '') + '还可支出 ¥' + this.fmt(remaining);
+    },
 
     // 环形图 conic-gradient（颜色做白名单校验，防脏数据注入样式）
     get donutGradient() {
@@ -115,10 +204,8 @@ function app() {
       const [y, m] = this.statsMonth.split('-').map(Number);
       const last = new Date(y, m, 0).getDate();
       const byDay = {};
-      for (const t of this.statsTxs) {
-        if (t.type !== 'expense') continue;
-        const day = Number(String(t.date).slice(8, 10));
-        byDay[day] = (byDay[day] || 0) + t.amount;
+      for (const entry of this.dailyExpenses) {
+        byDay[Number(entry.date.slice(8, 10))] = entry.expense;
       }
       const days = [];
       for (let d = 1; d <= last; d++) {
@@ -135,26 +222,126 @@ function app() {
     get trendTotal() { return this.trendDays.reduce((s, d) => s + d.expense, 0); },
     get trendMax() { return Math.max(0.01, ...this.trendDays.map((d) => d.expense)); },
 
-    async api(path, options = {}) {
+    async api(path, options = {}, downloadName = '') {
+      const token = this.token;
       const res = await fetch(API + path, {
+        signal: AbortSignal.timeout(downloadName ? 60000 : 20000),
         ...options,
         headers: {
-          'Content-Type': 'application/json',
-          ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}),
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
           ...(options.headers || {}),
         },
       });
-      const body = await res.json();
-      if (res.status === 401) {
+      if (res.status === 401 && token && token === this.token) {
         this.logout(true);
         throw new Error('登录已过期');
       }
-      if (body.code !== 0) throw new Error(body.msg || '请求失败');
+      if (downloadName && res.ok) {
+        const blob = await res.blob();
+        if (token !== this.token) return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = downloadName;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.code !== 0) throw new Error(body.msg || '暂时无法连接服务，请稍后重试');
       return body.data;
     },
 
-    // 对应登录页的 submit()（HTML 里 @click="submit()"）
-    async submit() {
+    stopQr() {
+      ++requestVersion;
+      clearTimeout(pollTimer);
+      clearInterval(countdown);
+      if (activeQr) cancelSession(activeQr);
+      activeQr = null;
+      this.qrImage = '';
+      this.qrCode = '';
+      this.qrSeconds = 0;
+      this.qrLoading = false;
+    },
+
+    switchAuth(mode) {
+      if (this.authLoading || mode === this.authMode) return;
+      this.stopQr();
+      this.authMode = mode;
+      this.authMsg = '';
+      this.authNotice = '';
+      this.authPassword = '';
+      if (mode === 'qr') this.startQr();
+    },
+
+    async startQr() {
+      if (this.qrLoading || this.token) return;
+      this.stopQr();
+      const version = requestVersion;
+      this.qrLoading = true;
+      this.qrStatus = '正在生成二维码…';
+      try {
+        const data = await this.api('/api/auth/qr/create', { method: 'POST', body: '{}' });
+        const session = { id: data.id, claimKey: data.claimKey };
+        if (version !== requestVersion) { cancelSession(session); return; }
+        activeQr = session;
+        this.qrImage = data.image;
+        this.qrCode = data.verificationCode;
+        this.qrStatus = '打开 LifeCost 手机端，点击顶部扫一扫';
+        const deadline = Date.parse(data.expiresAt);
+        const tick = () => {
+          this.qrSeconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+          if (!this.qrSeconds) {
+            this.stopQr();
+            this.qrStatus = '二维码已过期，请刷新';
+          }
+        };
+        countdown = setInterval(tick, 1000);
+        tick();
+        const poll = async () => {
+          if (version !== requestVersion) return;
+          try {
+            const result = await this.api('/api/auth/qr/poll', { method: 'POST', body: JSON.stringify(session) });
+            if (version !== requestVersion) return;
+            if (result.status === 'approved') {
+              activeQr = null;
+              this.stopQr();
+              await this.finishLogin(result.token);
+              return;
+            }
+            if (result.status === 'rejected') {
+              this.stopQr();
+              this.qrStatus = '手机已拒绝登录，可刷新后重试';
+              return;
+            }
+            if (result.status === 'scanned') this.qrStatus = '已扫码，请在手机上核对数字并确认';
+            pollTimer = setTimeout(poll, 2000);
+          } catch (error) {
+            if (version !== requestVersion) return;
+            this.stopQr();
+            this.qrStatus = error.message;
+          }
+        };
+        if (version === requestVersion) pollTimer = setTimeout(poll, 2000);
+      } catch (error) {
+        if (version === requestVersion) this.qrStatus = error.message;
+      } finally {
+        if (version === requestVersion) this.qrLoading = false;
+      }
+    },
+
+    async finishLogin(token) {
+      localStorage.setItem('lifecost_token', token);
+      this.token = token;
+      this.authPassword = '';
+      this.authMode = 'login';
+      await this.fullSync();
+    },
+
+    async submitAuth() {
+      if (this.authLoading || this.authMode === 'qr') return;
       this.authMsg = '';
       this.authLoading = true;
       try {
@@ -163,9 +350,7 @@ function app() {
           method: 'POST',
           body: JSON.stringify({ email: this.authEmail.trim(), password: this.authPassword }),
         });
-        this.token = data.token;
-        localStorage.setItem('lifecost_token', this.token);
-        await this.fullSync();
+        await this.finishLogin(data.token);
       } catch (e) {
         this.authMsg = e.message;
       } finally {
@@ -173,26 +358,131 @@ function app() {
       }
     },
 
-    logout(silent = false) {
+    logout(expired = false, notice = '') {
+      this.stopQr();
+      if (!expired && !notice && this.token) {
+        fetch('/api/auth/logout', { method: 'POST', keepalive: true,
+          headers: { Authorization: 'Bearer ' + this.token } }).catch(() => {});
+      }
+      if (localStorage.getItem('lifecost_token') === this.token) localStorage.removeItem('lifecost_token');
       this.token = '';
-      localStorage.removeItem('lifecost_token');
-      this.accounts = []; this.categories = []; this.transactions = [];
-      if (!silent) location.reload();
+      if (expired) sessionStorage.setItem('lifecost_expired', '1');
+      if (notice) sessionStorage.setItem('lifecost_notice', notice);
+      location.reload();
+    },
+
+    async download(format) {
+      if (this.downloading) return;
+      if (format === 'json' && !confirm('将下载包含回收站、账户和盘点历史在内的个人数据。文件未加密，请妥善保存。')) return;
+      this.downloadError = '';
+      this.downloading = true;
+      try {
+        if (format === 'csv') {
+          await this.api('/api/export/transactions.csv?' + filterQuery(this.filter), {}, `LifeCost-${this.filter.month || 'all'}.csv`);
+        } else {
+          await this.api('/api/export/ledger.json', {}, `LifeCost-${todayStr()}.json`);
+        }
+      } catch (error) {
+        this.downloadError = error.message;
+      } finally {
+        this.downloading = false;
+      }
+    },
+
+    openSettings(kind, account = null) {
+      this.settingsError = '';
+      this.preferences = {
+        kind, id: account?.id, name: account?.name || '', type: account?.type || (kind === 'accounts' ? 'cash' : 'expense'),
+        initial_balance: account?.initial_balance ?? 0, version: account?.updated_at,
+        currentPassword: '', newPassword: '', repeatPassword: '',
+      };
+    },
+
+    async saveSettings() {
+      if (this.saving || !this.preferences.kind) return;
+      const values = this.preferences;
+      this.settingsError = '';
+      this.saving = true;
+      try {
+        if (values.kind === 'password') {
+          const { currentPassword, newPassword, repeatPassword } = values;
+          if (newPassword !== repeatPassword) throw new Error('两次输入的新密码不一致');
+          await this.api('/api/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+          this.logout(false, '密码已修改，请使用新密码登录');
+          return;
+        }
+        const payload = { name: values.name.trim() };
+        if (!payload.name) throw new Error('请填写名称');
+        if (values.kind !== 'item-categories') payload.type = values.type;
+        if (values.kind === 'accounts') {
+          if (!Number.isFinite(values.initial_balance)) throw new Error('请填写初始余额');
+          payload.initial_balance = values.initial_balance;
+          payload.expected_updated_at = values.version;
+        }
+        await this.api('/api/' + values.kind + (values.id ? '/' + values.id : ''), {
+          method: values.id ? 'PUT' : 'POST', body: JSON.stringify(payload),
+        });
+        this.preferences = {};
+        await this.fullSync();
+      } catch (error) {
+        this.settingsError = error.message;
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async loadTrash(append = false) {
+      const version = ++trashVersion;
+      this.trashLoading = true;
+      this.trashError = '';
+      try {
+        const data = await this.api('/api/trash?offset=' + (append ? this.trash.length : 0));
+        if (version !== trashVersion) return;
+        this.trash = append ? this.trash.concat(data.list) : data.list;
+        this.trashMore = data.hasMore;
+      } catch (error) {
+        if (version === trashVersion) this.trashError = error.message;
+      } finally {
+        if (version === trashVersion) this.trashLoading = false;
+      }
+    },
+
+    async restore(record) {
+      if (this.saving || !confirm('恢复这条' + (record.kind === 'items' ? '物品及盘点历史' : '账单并重新计入余额') + '？')) return;
+      this.saving = true;
+      try {
+        await this.api(`/api/${record.kind}/${record.id}/restore`, {
+          method: 'POST', body: JSON.stringify({ expected_updated_at: record.updated_at }),
+        });
+        await this.fullSync();
+      } catch (error) {
+        this.trashError = error.message;
+      } finally {
+        this.saving = false;
+      }
     },
 
     async fullSync() {
       this.syncing = true;
       try {
-        const data = await this.api('/api/sync', { method: 'POST', body: '{}' });
-        this.accounts = data.accounts || [];
-        this.categories = data.categories || [];
-        this.itemCategories = data.itemCategories || [];
-        if (!this.form.account_id && this.accounts.length) this.form.account_id = this.accounts[0].id;
-        if (!this.form.category_id) {
-          const first = this.categories.find((c) => c.type === 'expense');
-          if (first) this.form.category_id = first.id;
-        }
+        const [accounts, categories, itemCategories] = await Promise.all([
+          this.api('/api/accounts'), this.api('/api/categories'), this.api('/api/item-categories'),
+        ]);
+        this.accounts = accounts;
+        this.categories = categories;
+        this.itemCategories = itemCategories;
+        if (!accounts.some(account => account.id === this.form.account_id)) this.form.account_id = accounts[0]?.id || 0;
+        if (!accounts.some(account => account.id === this.filter.account_id)) this.filter.account_id = 0;
+        if (!this.filterCategories.some(category => category.id === this.filter.category_id)) this.filter.category_id = 0;
+        this.setType(this.form.type);
         await this.loadTransactions();
+        if (this.tab === 'stats') await this.loadStats();
+        if (this.tab === 'inv') await this.loadInventory();
+        if (this.tab === 'settings') await this.loadTrash();
+        if (this.listError || (this.tab === 'stats' && this.statsError) || (this.tab === 'inv' && this.invMsg)) {
+          this.syncLabel = '同步失败';
+          return;
+        }
         this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       } catch (e) {
         this.syncLabel = '同步失败';
@@ -203,42 +493,69 @@ function app() {
       }
     },
 
-    // 交易变动后刷新账户余额（余额由后端实时计算）
-    async refreshAccounts() {
-      try {
-        this.accounts = await this.api('/api/accounts');
-      } catch (e) {
-        console.error(e);
+    setType(type, target = this.form) {
+      target.type = type;
+      const available = this.categories.filter(category => category.type === type);
+      if (!available.some(category => category.id === target.category_id)) {
+        target.category_id = available[0]?.id || 0;
       }
     },
 
-    async loadTransactions() {
-      const { account_id, month } = this.filter;
-      const params = new URLSearchParams();
-      if (month) { params.set('start', monthStart(month)); params.set('end', monthEnd(month)); }
-      if (account_id) params.set('account_id', account_id);
-      const data = await this.api('/api/transactions?' + params.toString());
-      this.transactions = data.list || [];
-      this.summary = { income: 0, expense: 0, net: 0, count: this.transactions.length };
-      for (const t of this.transactions) {
-        if (t.type === 'income') this.summary.income += t.amount;
-        else this.summary.expense += t.amount;
+    async loadTransactions(append = false) {
+      const version = ++listVersion;
+      this.loadingList = true;
+      this.listError = '';
+      const params = filterQuery(this.filter);
+      params.set('limit', 50);
+      params.set('offset', append ? this.transactions.length : 0);
+      try {
+        const data = await this.api('/api/transactions?' + params);
+        if (version !== listVersion) return;
+        this.transactions = append
+          ? [...new Map([...this.transactions, ...data.list].map(row => [row.id, row])).values()]
+          : data.list;
+        this.summary = data.summary;
+      } catch (error) {
+        if (version !== listVersion) return;
+        if (!append) {
+          this.transactions = [];
+          this.summary = { income: 0, expense: 0, net: 0, count: 0 };
+        }
+        this.listError = error.message;
+      } finally {
+        if (version === listVersion) this.loadingList = false;
       }
-      this.summary.income = Math.round(this.summary.income * 100) / 100;
-      this.summary.expense = Math.round(this.summary.expense * 100) / 100;
-      this.summary.net = Math.round((this.summary.income - this.summary.expense) * 100) / 100;
+    },
+
+    resetFilter() {
+      this.filter = defaultFilter();
+      this.loadTransactions();
+    },
+
+    openTransaction(original = null) {
+      const source = original || this.form;
+      this.form = {
+        type: source.type, category_id: source.category_id,
+        account_id: original?.account_id || this.filter.account_id || source.account_id,
+        amount: original?.amount ?? null, date: todayStr(), description: original?.description || '',
+      };
+      transactionId = null;
+      this.formMsg = '';
+      this.showTxForm = true;
     },
 
     async addTransaction() {
+      if (this.saving) return;
       this.formMsg = '';
       if (!this.form.amount || this.form.amount <= 0) { this.formMsg = '请输入正确的金额'; return; }
       if (!this.form.category_id) { this.formMsg = '请选择分类'; return; }
       this.saving = true;
+      transactionId ??= crypto.randomUUID();
       try {
         await this.api('/api/transactions', {
           method: 'POST',
           body: JSON.stringify({
-            sync_id: 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+            sync_id: transactionId,
             account_id: this.form.account_id,
             category_id: this.form.category_id,
             type: this.form.type,
@@ -247,11 +564,11 @@ function app() {
             date: this.form.date,
           }),
         });
+        transactionId = null;
         this.form.amount = null;
         this.form.description = '';
         this.showTxForm = false;
-        await Promise.all([this.loadTransactions(), this.refreshAccounts()]);
-        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        await this.fullSync();
       } catch (e) {
         this.formMsg = e.message;
       } finally {
@@ -259,13 +576,17 @@ function app() {
       }
     },
 
-    async deleteTransaction(id) {
-      if (!confirm('确定删除这条记录吗？')) return;
+    async removeRecord(kind, record) {
+      if (this.saving || !confirm('确定移到回收站吗？可在「管理」中恢复。')) return;
+      this.saving = true;
       try {
-        await this.api('/api/transactions/' + id, { method: 'DELETE' });
-        await Promise.all([this.loadTransactions(), this.refreshAccounts()]);
+        const params = new URLSearchParams({ expected_updated_at: record.updated_at });
+        await this.api(`/api/${kind}/${record.id}?${params}`, { method: 'DELETE' });
+        await this.fullSync();
       } catch (e) {
         alert(e.message);
+      } finally {
+        this.saving = false;
       }
     },
 
@@ -283,19 +604,20 @@ function app() {
     },
 
     switchEditTxType(type) {
-      if (this.editTxForm.type === type) return;
-      this.editTxForm.type = type;
-      this.editTxForm.category_id = 0; // 类型切换后原分类必然不匹配，先清空
+      this.setType(type, this.editTxForm);
     },
 
     async saveEditTx() {
+      if (this.saving) return;
       const f = this.editTxForm;
       if (!f.amount || f.amount <= 0) { alert('请输入正确的金额'); return; }
       if (!f.category_id) { alert('请选择分类'); return; }
+      this.saving = true;
       try {
         await this.api('/api/transactions/' + this.editTx.id, {
           method: 'PUT',
           body: JSON.stringify({
+            expected_updated_at: this.editTx.updated_at,
             account_id: f.account_id,
             category_id: f.category_id,
             type: f.type,
@@ -305,49 +627,101 @@ function app() {
           }),
         });
         this.editTx = null;
-        await Promise.all([this.loadTransactions(), this.refreshAccounts()]);
+        await this.fullSync();
       } catch (e) {
         alert(e.message);
+      } finally {
+        this.saving = false;
       }
     },
 
-    async loadStats() {
+    async loadStats(selected = this.statsMonth) {
+      const version = ++statsVersion;
+      this.statsMonth = selected;
+      if (!this.statsMonth) this.statsMonth = todayStr().slice(0, 7);
+      const month = this.statsMonth;
+      this.statsError = '';
+      this.statsLoading = true;
+      this.budgetEditing = false;
+      this.budgetError = '';
+      this.report = { trend: [] };
+      this.statsSummary = { income: 0, expense: 0, net: 0 };
+      this.dailyExpenses = [];
+      this.catStats = [];
       try {
         const params = new URLSearchParams({ start: monthStart(this.statsMonth), end: monthEnd(this.statsMonth) });
-        const [sum, cats, txData] = await Promise.all([
+        const [sum, cats, report] = await Promise.all([
           this.api('/api/stats/summary?' + params.toString()),
           this.api('/api/stats/by-category?type=expense&' + params.toString()),
-          this.api('/api/transactions?' + params.toString()),
+          this.api('/api/budgets/' + month),
         ]);
+        if (version !== statsVersion) return;
         this.statsSummary = sum;
         this.catStats = cats;
-        this.statsTxs = txData.list || [];
+        this.dailyExpenses = sum.daily;
+        this.report = report;
       } catch (e) {
-        console.error(e);
+        if (version === statsVersion) this.statsError = e.message;
+      } finally {
+        if (version === statsVersion) this.statsLoading = false;
+      }
+    },
+
+    async saveBudget(clear = false) {
+      if (this.budgetSaving || !this.report.month) return;
+      if (clear && !confirm('移除这个月的预算？已记账单会保留。')) return;
+      this.budgetError = '';
+      const amount = clear ? null : Number(this.budgetDraft);
+      if (!clear && (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) / 100 !== amount)) {
+        this.budgetError = '请输入大于零、最多两位小数的预算';
+        return;
+      }
+      const month = this.statsMonth;
+      this.budgetSaving = true;
+      try {
+        const report = await this.api('/api/budgets/' + month, { method: 'PUT', body: JSON.stringify({ amount }) });
+        if (month !== this.statsMonth) return;
+        this.report = report;
+        this.budgetEditing = false;
+      } catch (error) {
+        if (month === this.statsMonth) this.budgetError = error.message;
+      } finally {
+        this.budgetSaving = false;
       }
     },
 
     // ==================== 库存 ====================
     async loadInventory() {
+      const version = ++inventoryVersion;
+      this.invLoading = true;
+      this.invMsg = '';
+      const params = new URLSearchParams();
+      if (this.invCategory) params.set('category_id', this.invCategory);
+      if (this.invQuery.trim()) params.set('q', this.invQuery.trim());
+      if (this.invAlert) params.set('expire', this.invAlert);
       try {
         const [summary, items] = await Promise.all([
           this.api('/api/inventory/summary'),
-          this.api('/api/items' + (this.invCategory ? '?category_id=' + this.invCategory : '')),
+          this.api('/api/items?' + params),
         ]);
+        if (version !== inventoryVersion) return;
         this.invSummary = summary;
         this.invItems = items;
       } catch (e) {
-        this.invMsg = e.message;
+        if (version === inventoryVersion) this.invMsg = e.message;
+      } finally {
+        if (version === inventoryVersion) this.invLoading = false;
       }
     },
 
     async addItem() {
+      if (this.saving) return;
       this.invMsg = '';
       const f = this.itemForm;
       const catId = this.itemFormCat;
       if (!f.name.trim()) { this.invMsg = '请填写物品名'; return; }
       if (!catId) { this.invMsg = '请选择分类'; return; }
-      if (f.quantity === '' || Number(f.quantity) < 0) { this.invMsg = '数量不能为负'; return; }
+      if (!Number.isFinite(f.quantity) || f.quantity < 0) { this.invMsg = '请输入非负数量'; return; }
       const payload = {
         category_id: catId,
         name: f.name.trim(),
@@ -358,19 +732,20 @@ function app() {
         threshold: Number(f.threshold) || 0,
         note: f.note,
       };
+      this.saving = true;
       try {
         if (this.editingItemId) {
           // 编辑模式：走 PUT
           await this.api('/api/items/' + this.editingItemId, {
             method: 'PUT',
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, expected_updated_at: this.itemVersion }),
           });
           this.cancelEditItem();
         } else {
           await this.api('/api/items', {
             method: 'POST',
             body: JSON.stringify({
-              sync_id: 'web-item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+              sync_id: itemId,
               ...payload,
             }),
           });
@@ -378,20 +753,25 @@ function app() {
           this.showItemForm = false;
         }
         await this.loadInventory();
-        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        this.syncLabel = this.invMsg ? '同步失败' : '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       } catch (e) {
         this.invMsg = e.message;
+      } finally {
+        this.saving = false;
       }
     },
 
     // ---- 编辑物品（复用添加物品弹窗表单）----
     startAddItem() {
       this.cancelEditItem();     // 清空表单
+      itemId = crypto.randomUUID();
+      this.invMsg = '';
       this.showItemForm = true;
     },
 
     startEditItem(it) {
       this.editingItemId = it.id;
+      this.itemVersion = it.updated_at;
       this.itemFormCat = it.category_id;
       this.itemForm = {
         name: it.name,
@@ -413,26 +793,41 @@ function app() {
       this.showItemForm = false;
     },
 
-    async deleteItem(id) {
-      if (!confirm('确定删除这个物品？历史盘点记录会保留。')) return;
+    async openCheck(item) {
+      this.invMsg = '';
+      this.historyLoading = true;
+      this.history = [];
+      this.historyError = '';
+      this.checkNote = '';
+      this.checkDate = todayStr();
+      this.checkQty = item.quantity;
+      const checkId = crypto.randomUUID();
+      this.checkSheet = { ...item, checkId };
       try {
-        await this.api('/api/items/' + id, { method: 'DELETE' });
-        await this.loadInventory();
+        const history = await this.api(`/api/items/${item.id}/checks`);
+        if (this.checkSheet?.checkId === checkId) this.history = history;
       } catch (e) {
-        this.invMsg = e.message;
+        if (this.checkSheet?.checkId === checkId) this.historyError = e.message;
+      } finally {
+        if (this.checkSheet?.checkId === checkId) this.historyLoading = false;
       }
     },
 
     async doCheck(item, quantity) {
       this.invMsg = '';
-      if (quantity === '' || Number(quantity) < 0) { this.invMsg = '数量不能为负'; return; }
+      if (this.saving) return;
+      if (!Number.isFinite(quantity) || quantity < 0) { this.invMsg = '请输入非负数量'; return; }
+      if (!this.checkDate) { this.invMsg = '请选择盘点日期'; return; }
+      this.saving = true;
       try {
         await this.api('/api/items/' + item.id + '/check', {
           method: 'POST',
           body: JSON.stringify({
-            sync_id: 'web-chk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+            sync_id: item.checkId,
+            expected_updated_at: item.updated_at,
             quantity: Number(quantity) || 0,
-            date: todayStr(), // 盘点日期 = 今天（原来误传了物品保质期）
+            date: this.checkDate,
+            note: this.checkNote.trim(),
           }),
         });
         this.checkSheet = null;
@@ -440,6 +835,8 @@ function app() {
         this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       } catch (e) {
         this.invMsg = e.message;
+      } finally {
+        this.saving = false;
       }
     },
   };

@@ -10,13 +10,12 @@ plugins {
 
 // 版本管理：升级 App 只需改这里（versionCode +1，versionName +0.1）
 // 签名固定不变 → 新 APK 直接覆盖安装，数据不丢
-val appVersionCode = 5
-val appVersionName = "1.4"
+val appVersionCode = 7
+val appVersionName = "1.6"
 
-// 签名配置（keystore 已固定在项目里，密码写在本地不入库的文件也行，个人项目直接内联）
 val keystoreProperties = Properties().apply {
-    val f = rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    val propertiesFile = rootProject.file("keystore.properties")
+    if (propertiesFile.exists()) propertiesFile.inputStream().use { load(it) }
 }
 
 android {
@@ -34,9 +33,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = rootProject.file(keystoreProperties.getProperty("storeFile", "lifecost-release.keystore"))
-            storePassword = keystoreProperties.getProperty("storePassword", "lifecost2026")
-            keyAlias = keystoreProperties.getProperty("keyAlias", "lifecost")
-            keyPassword = keystoreProperties.getProperty("keyPassword", "lifecost2026")
+            storePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = keystoreProperties.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS").orEmpty().ifBlank { "lifecost" }
+            keyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD").orEmpty().ifBlank { storePassword }
         }
     }
 
@@ -46,17 +45,26 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
         debug {
-            signingConfig = signingConfigs.getByName("release") // debug 也用同一签名，可与 release 互覆盖
+            applicationIdSuffix = ".debug"
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    if (providers.gradleProperty("withBackend").orNull == "true") {
+        sourceSets["test"].java.srcDir(rootProject.file("integration"))
+        testOptions.unitTests.all {
+            it.systemProperty("lifecost.fixture", rootProject.file("integration/server.cjs").absolutePath)
+        }
+    }
 }
 
 dependencies {
@@ -93,6 +101,7 @@ dependencies {
 
     // WorkManager：每日记账提醒调度
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // 安全存储（token 加密）
     implementation("androidx.security:security-crypto:1.1.0")

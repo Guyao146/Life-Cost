@@ -15,6 +15,11 @@ function nowISO() {
   return new Date().toISOString();
 }
 
+function nextUpdate(previous, received = nowISO()) {
+  const time = Date.parse(previous);
+  return time >= Date.parse(received) ? new Date(time + 1).toISOString() : received;
+}
+
 function initSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -68,6 +73,25 @@ function initSchema() {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS budgets (
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      month TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(user_id, month)
+    );
+
+    CREATE TABLE IF NOT EXISTS qr_sessions (
+      id TEXT PRIMARY KEY,
+      claim_hash TEXT NOT NULL,
+      verification_code TEXT NOT NULL,
+      browser TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'waiting',
+      user_id INTEGER REFERENCES users(id),
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qr_expiry ON qr_sessions(expires_at);
+
     -- 家庭物品库存：物品分类
     CREATE TABLE IF NOT EXISTS item_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,9 +140,17 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_item_checks_user ON item_checks(user_id, date);
 
     CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
+    CREATE INDEX IF NOT EXISTS idx_transactions_trash ON transactions(user_id, updated_at DESC) WHERE is_deleted = 1;
+    CREATE INDEX IF NOT EXISTS idx_items_trash ON items(user_id, updated_at DESC) WHERE is_deleted = 1;
     CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
     CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
   `);
+  for (const table of ['transactions', 'items', 'item_checks']) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === 'received_at')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN received_at TEXT`);
+    }
+    db.exec(`UPDATE ${table} SET sync_id = 'legacy-' || lower(hex(randomblob(16))) WHERE sync_id IS NULL OR sync_id = ''`);
+  }
 }
 
 // 注册时创建默认账户和分类
@@ -209,4 +241,4 @@ function setSetting(key, value) {
   ).run(key, value);
 }
 
-module.exports = { db, nowISO, ensureUserDefaults, getSetting, setSetting };
+module.exports = { db, nowISO, nextUpdate, ensureUserDefaults, getSetting, setSetting };

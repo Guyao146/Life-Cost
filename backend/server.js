@@ -1,13 +1,18 @@
 // server.js - LifeCost 后端（Fastify + SQLite，轻量单文件路由）
 const fastify = require('fastify')({ logger: false });
-const cors = require('@fastify/cors');
+const { randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const { db, nowISO, ensureUserDefaults, getSetting, setSetting } = require('./db');
+const createAuth = require('./auth');
+const { db, nowISO, nextUpdate, getSetting, setSetting } = require('./db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'lifecost-secret-change-me';
+const configuredSecret = process.env.JWT_SECRET?.trim();
+if (!configuredSecret && process.env.NODE_ENV === 'production') {
+  throw new Error('生产环境必须配置 JWT_SECRET');
+}
+if (configuredSecret === 'lifecost-secret-change-me') throw new Error('请更换默认 JWT_SECRET');
+const JWT_SECRET = configuredSecret || randomBytes(32);
+if (!configuredSecret) console.warn('使用临时 JWT 密钥，重启后需要重新登录');
 const PORT = process.env.PORT || 3000;
 // 注册开关：.env 默认值（REGISTRATION_ENABLED=true/false），
 // 管理员可通过 API 运行时切换并持久化到 settings 表（优先级更高）
@@ -28,36 +33,39 @@ const WEB_DIR =
     : path.join(__dirname, '..', 'web'));
 
 async function main() {
-  if (JWT_SECRET === 'lifecost-secret-change-me') {
-    console.warn('⚠️ 正在使用默认 JWT_SECRET，生产环境请通过环境变量设置随机密钥');
-  }
-  await fastify.register(cors, { origin: true });
+  fastify.addHook('onRequest', async (req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+    if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+  });
   if (fs.existsSync(WEB_DIR)) {
     await fastify.register(require('@fastify/static'), { root: WEB_DIR });
   }
 
 // ---------- 认证钩子 ----------
-fastify.decorate('authenticate', async (req, reply) => {
-  const auth = req.headers.authorization || '';
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
-  if (!token) return reply.code(401).send({ code: 401, msg: '未登录' });
-  try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.userId = payload.uid;
-  } catch {
-    return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录' });
-  }
-});
+const auth = createAuth(JWT_SECRET);
+fastify.decorate('authenticate', auth.authenticate);
 
 const ok = (data = null, msg = 'success') => ({ code: 0, msg, data });
 const round2 = (n) => Math.round(n * 100) / 100;
+const validId = value => Number.isSafeInteger(value) && value > 0;
+const validSyncId = value => typeof value === 'string' && value.length <= 128 && value.trim().length > 0;
+const validQuantity = value => Number.isFinite(value) && value >= 0;
+const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const dayInShanghai = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+function duplicate(reply, row, key = 'id') {
+  if (!row) return reply.code(409).send({ code: 409, msg: '同步标识冲突' });
+  return ok({ [key]: row.id, duplicated: true });
+}
 
 // ==================== 认证 ====================
-// 注册开关状态（登录页据此显示/隐藏注册入口，无需认证）
-fastify.get('/api/auth/status', async () => ok({ registrationOpen: isRegistrationOpen() }));
+await fastify.register(auth.routes, { prefix: '/api/auth', ok, isRegistrationOpen });
 
 // 管理员切换注册开关：请求头 X-Admin-Key，密钥配置在服务器 .env 的 ADMIN_KEY
-fastify.post('/api/admin/registration', async (req, reply) => {
+fastify.post('/api/admin/registration', { errorHandler: auth.handleError }, async (req, reply) => {
   if (!ADMIN_KEY) return reply.code(403).send({ code: 403, msg: '服务器未配置 ADMIN_KEY，无法远程管理' });
   const key = req.headers['x-admin-key'];
   if (key !== ADMIN_KEY) return reply.code(401).send({ code: 401, msg: '管理员密钥错误' });
@@ -67,46 +75,16 @@ fastify.post('/api/admin/registration', async (req, reply) => {
   return ok({ registrationOpen: isRegistrationOpen() });
 });
 
-fastify.post('/api/auth/register', async (req, reply) => {
-  if (!isRegistrationOpen()) {
-    return reply.code(403).send({ code: 403, msg: '注册已关闭，请联系管理员' });
-  }
-  const { email, password } = req.body || {};
-  if (!email || !password) return reply.code(400).send({ code: 400, msg: '邮箱和密码不能为空' });
-  if (password.length < 6) return reply.code(400).send({ code: 400, msg: '密码至少 6 位' });
-
-  const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-  if (exists) return reply.code(400).send({ code: 400, msg: '该邮箱已注册' });
-
-  const hash = bcrypt.hashSync(password, 10);
-  const ts = nowISO();
-  const res = db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)').run(email, hash, ts);
-  const userId = Number(res.lastInsertRowid);
-
-  ensureUserDefaults(userId); // 默认账户 + 分类
-
-  const token = jwt.sign({ uid: userId }, JWT_SECRET, { expiresIn: '7d' });
-  return ok({ token, userId });
-});
-
-fastify.post('/api/auth/login', async (req, reply) => {
-  const { email, password } = req.body || {};
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email || '');
-  if (!user || !bcrypt.compareSync(password || '', user.password)) {
-    return reply.code(401).send({ code: 401, msg: '邮箱或密码错误' });
-  }
-  const token = jwt.sign({ uid: user.id }, JWT_SECRET, { expiresIn: '7d' });
-  return ok({ token, userId: user.id });
-});
-
-fastify.post('/api/auth/logout', { preHandler: [fastify.authenticate] }, async () => ok());
-
 // ==================== 账户 ====================
+const validName = value => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 100;
+const validColor = value => typeof value === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value);
+const validBalance = value => Number.isFinite(value) && Number.isSafeInteger(Math.round(value * 100)) && round2(value) === value;
+
 fastify.get('/api/accounts', { preHandler: [fastify.authenticate] }, async (req) => {
   const rows = db.prepare(`
     SELECT a.*, COALESCE((
       SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
-      FROM transactions t WHERE t.account_id = a.id AND t.is_deleted = 0
+      FROM transactions t WHERE t.account_id = a.id AND t.user_id = a.user_id AND t.is_deleted = 0
     ), 0) + a.initial_balance AS balance
     FROM accounts a WHERE a.user_id = ? AND a.is_deleted = 0 ORDER BY a.id
   `).all(req.userId);
@@ -115,12 +93,14 @@ fastify.get('/api/accounts', { preHandler: [fastify.authenticate] }, async (req)
 
 fastify.post('/api/accounts', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { name, type = 'cash', initial_balance = 0 } = req.body || {};
-  if (!name) return reply.code(400).send({ code: 400, msg: '账户名不能为空' });
+  if (!validName(name) || !validName(type) || !validBalance(initial_balance)) {
+    return reply.code(400).send({ code: 400, msg: '请检查账户名、类型和初始余额，金额最多两位小数' });
+  }
   const ts = nowISO();
   try {
     const res = db.prepare(
       'INSERT INTO accounts (user_id, name, type, initial_balance, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(req.userId, name, type, Number(initial_balance) || 0, ts, ts);
+    ).run(req.userId, name.trim(), type, initial_balance, ts, ts);
     return ok({ id: Number(res.lastInsertRowid) });
   } catch {
     return reply.code(400).send({ code: 400, msg: '同名账户已存在' });
@@ -128,16 +108,23 @@ fastify.post('/api/accounts', { preHandler: [fastify.authenticate] }, async (req
 });
 
 fastify.put('/api/accounts/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
-  const row = db.prepare('SELECT * FROM accounts WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+  const row = db.prepare('SELECT * FROM accounts WHERE id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId);
   if (!row) return reply.code(404).send({ code: 404, msg: '账户不存在' });
+  if (!checkVersion(req, reply, row)) return;
   const { name = row.name, type = row.type, initial_balance = row.initial_balance } = req.body || {};
+  if (!validName(name) || !validName(type) || !validBalance(initial_balance)) {
+    return reply.code(400).send({ code: 400, msg: '请检查账户名、类型和初始余额，金额最多两位小数' });
+  }
+  if (db.prepare('SELECT 1 FROM accounts WHERE name = ? AND user_id = ? AND id <> ?').get(name.trim(), req.userId, row.id)) {
+    return reply.code(409).send({ code: 409, msg: '同名账户已存在' });
+  }
   db.prepare('UPDATE accounts SET name = ?, type = ?, initial_balance = ?, updated_at = ? WHERE id = ?')
-    .run(name, type, Number(initial_balance) || 0, nowISO(), row.id);
+    .run(name.trim(), type, initial_balance, nextUpdate(row.updated_at), row.id);
   return ok();
 });
 
 fastify.delete('/api/accounts/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
-  const used = db.prepare('SELECT COUNT(*) AS c FROM transactions WHERE account_id = ? AND is_deleted = 0').get(req.params.id).c;
+  const used = db.prepare('SELECT COUNT(*) AS c FROM transactions WHERE account_id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId).c;
   if (used > 0) return reply.code(400).send({ code: 400, msg: '该账户下有交易记录，无法删除' });
   db.prepare('UPDATE accounts SET is_deleted = 1, updated_at = ? WHERE id = ? AND user_id = ?')
     .run(nowISO(), req.params.id, req.userId);
@@ -153,14 +140,14 @@ fastify.get('/api/categories', { preHandler: [fastify.authenticate] }, async (re
 
 fastify.post('/api/categories', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { name, type, color = '#64748b' } = req.body || {};
-  if (!name || !['income', 'expense'].includes(type)) {
+  if (!validName(name) || !validColor(color) || !['income', 'expense'].includes(type)) {
     return reply.code(400).send({ code: 400, msg: '参数错误' });
   }
   const ts = nowISO();
   try {
     const res = db.prepare(
       'INSERT INTO categories (user_id, name, type, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(req.userId, name, type, color, ts, ts);
+    ).run(req.userId, name.trim(), type, color, ts, ts);
     return ok({ id: Number(res.lastInsertRowid) });
   } catch {
     return reply.code(400).send({ code: 400, msg: '同名分类已存在' });
@@ -173,67 +160,55 @@ const TX_FIELDS = 't.id, t.sync_id, t.account_id, t.category_id, t.type, t.amoun
 function validateTx(body, userId) {
   const { account_id, category_id, type, amount, date } = body || {};
   if (!['income', 'expense'].includes(type)) return '类型必须是 income 或 expense';
-  if (!(Number(amount) > 0)) return '金额必须大于 0';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return '日期格式应为 YYYY-MM-DD';
+  if (!Number.isFinite(amount) || amount < 0.01 || amount !== round2(amount)
+      || !Number.isSafeInteger(Math.round(amount * 100))) return '金额须为正数且最多两位小数';
+  if (!validDay(date)) return '请填写有效日期 YYYY-MM-DD';
+  if (!validId(account_id) || !validId(category_id)) return '请选择账户和分类';
+  if (body.description != null && typeof body.description !== 'string') return '备注格式错误';
+  if (body.sync_id != null && !validSyncId(body.sync_id)) return '同步标识错误';
   const account = db.prepare('SELECT id FROM accounts WHERE id = ? AND user_id = ? AND is_deleted = 0').get(account_id, userId);
   if (!account) return '账户不存在';
-  const category = db.prepare('SELECT id FROM categories WHERE id = ? AND user_id = ? AND is_deleted = 0').get(category_id, userId);
-  if (!category) return '分类不存在';
+  const category = db.prepare('SELECT type FROM categories WHERE id = ? AND user_id = ? AND is_deleted = 0').get(category_id, userId);
+  if (!category || category.type !== type) return '请选择与收支类型匹配的分类';
   return null;
 }
 
-fastify.get('/api/transactions', { preHandler: [fastify.authenticate] }, async (req) => {
-  const { start, end, account_id, category_id, type, limit = 500, offset = 0 } = req.query;
-  const where = ['t.user_id = ?', 't.is_deleted = 0'];
-  const params = [req.userId];
-  if (start) { where.push('t.date >= ?'); params.push(start); }
-  if (end) { where.push('t.date <= ?'); params.push(end); }
-  if (account_id) { where.push('t.account_id = ?'); params.push(account_id); }
-  if (category_id) { where.push('t.category_id = ?'); params.push(category_id); }
-  if (type) { where.push('t.type = ?'); params.push(type); }
+require('./ledger')(fastify, { ok, validDay, validId, checkVersion, TX_FIELDS });
 
-  const sql = `SELECT ${TX_FIELDS} FROM transactions t
-    JOIN accounts a ON a.id = t.account_id JOIN categories c ON c.id = t.category_id
-    WHERE ${where.join(' AND ')} ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?`;
-  const rows = db.prepare(sql).all(...params, Number(limit), Number(offset));
-  const total = db.prepare(`SELECT COUNT(*) AS c FROM transactions t WHERE ${where.join(' AND ')}`).get(...params).c;
-  return ok({ list: rows, total });
-});
+function checkVersion(req, reply, row) {
+  const expected = req.body?.expected_updated_at ?? req.query.expected_updated_at;
+  if (expected == null || expected === row.updated_at) return true;
+  reply.code(409).send({ code: 409, msg: '这条记录已在其他设备修改，请刷新后再操作' });
+  return false;
+}
 
 fastify.post('/api/transactions', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const err = validateTx(req.body, req.userId);
   if (err) return reply.code(400).send({ code: 400, msg: err });
-  const { sync_id = null, account_id, category_id, type, amount, description = '', date } = req.body;
+  const { account_id, category_id, type, amount, description = '', date } = req.body;
+  const sync_id = req.body.sync_id ?? randomUUID();
   const ts = nowISO();
-  try {
-    const res = db.prepare(`
-      INSERT INTO transactions (user_id, sync_id, account_id, category_id, type, amount, description, date, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(req.userId, sync_id, account_id, category_id, type, round2(Number(amount)), description, date, ts, ts);
-    return ok({ id: Number(res.lastInsertRowid) });
-  } catch {
-    // sync_id 重复 → 幂等处理，返回已有记录
-    const row = db.prepare('SELECT id FROM transactions WHERE sync_id = ?').get(sync_id);
-    return ok({ id: row?.id, duplicated: true });
-  }
+  const res = db.prepare(`
+    INSERT INTO transactions (user_id, sync_id, account_id, category_id, type, amount, description, date, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sync_id) DO NOTHING
+  `).run(req.userId, sync_id, account_id, category_id, type, amount, description, date, ts, ts);
+  if (res.changes) return ok({ id: Number(res.lastInsertRowid) });
+  return duplicate(reply, db.prepare('SELECT id FROM transactions WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId));
 });
 
 fastify.put('/api/transactions/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const row = db.prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId);
   if (!row) return reply.code(404).send({ code: 404, msg: '交易不存在' });
+  if (!checkVersion(req, reply, row)) return;
   const body = { ...row, ...(req.body || {}) };
   const err = validateTx(body, req.userId);
   if (err) return reply.code(400).send({ code: 400, msg: err });
+  const received = nowISO();
   db.prepare(`
-    UPDATE transactions SET account_id = ?, category_id = ?, type = ?, amount = ?, description = ?, date = ?, updated_at = ?
+    UPDATE transactions SET account_id = ?, category_id = ?, type = ?, amount = ?, description = ?, date = ?, updated_at = ?, received_at = ?
     WHERE id = ?
-  `).run(body.account_id, body.category_id, body.type, round2(Number(body.amount)), body.description ?? '', body.date, nowISO(), row.id);
-  return ok();
-});
-
-fastify.delete('/api/transactions/:id', { preHandler: [fastify.authenticate] }, async (req) => {
-  db.prepare('UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ? AND user_id = ?')
-    .run(nowISO(), req.params.id, req.userId);
+  `).run(body.account_id, body.category_id, body.type, round2(Number(body.amount)), body.description ?? '', body.date,
+    nextUpdate(row.updated_at, received), received, row.id);
   return ok();
 });
 
@@ -251,8 +226,10 @@ fastify.get('/api/stats/summary', { preHandler: [fastify.authenticate] }, async 
       COUNT(*) AS count
     FROM transactions WHERE ${where.join(' AND ')}
   `).get(...params);
+  const daily = db.prepare(`SELECT date, ROUND(SUM(amount), 2) AS expense FROM transactions
+    WHERE ${where.join(' AND ')} AND type = 'expense' GROUP BY date ORDER BY date`).all(...params);
   return ok({
-    income: round2(row.income),
+    daily, income: round2(row.income),
     expense: round2(row.expense),
     net: round2(row.income - row.expense),
     count: row.count,
@@ -267,7 +244,7 @@ fastify.get('/api/stats/by-category', { preHandler: [fastify.authenticate] }, as
   if (end) { where.push('t.date <= ?'); params.push(end); }
   const rows = db.prepare(`
     SELECT c.id, c.name, c.color, SUM(t.amount) AS total, COUNT(*) AS count
-    FROM transactions t JOIN categories c ON c.id = t.category_id
+    FROM transactions t JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
     WHERE ${where.join(' AND ')} GROUP BY c.id ORDER BY total DESC
   `).all(...params);
   return ok(rows.map((r) => ({ ...r, total: round2(r.total) })));
@@ -279,13 +256,14 @@ fastify.post('/api/sync', { preHandler: [fastify.authenticate] }, async (req) =>
   const accounts = db.prepare(`
     SELECT a.*, COALESCE((
       SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
-      FROM transactions t WHERE t.account_id = a.id AND t.is_deleted = 0
+      FROM transactions t WHERE t.account_id = a.id AND t.user_id = a.user_id AND t.is_deleted = 0
     ), 0) + a.initial_balance AS balance
     FROM accounts a WHERE a.user_id = ? AND a.is_deleted = 0 ORDER BY a.id
   `).all(req.userId).map((r) => ({ ...r, balance: round2(r.balance) }));
   const categories = db.prepare('SELECT * FROM categories WHERE user_id = ? AND is_deleted = 0').all(req.userId);
   const transactions = db.prepare(`SELECT ${TX_FIELDS} FROM transactions t
-    JOIN accounts a ON a.id = t.account_id JOIN categories c ON c.id = t.category_id
+    JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+    JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
     WHERE t.user_id = ? AND t.is_deleted = 0 ORDER BY t.date DESC, t.id DESC`).all(req.userId);
   const itemCategories = db.prepare('SELECT * FROM item_categories WHERE user_id = ? AND is_deleted = 0 ORDER BY id').all(req.userId);
   const items = db.prepare('SELECT * FROM items WHERE user_id = ? AND is_deleted = 0').all(req.userId);
@@ -294,97 +272,158 @@ fastify.post('/api/sync', { preHandler: [fastify.authenticate] }, async (req) =>
 });
 
 // 增量拉取：返回 last_sync_time 之后有变动的记录（含软删除）
-fastify.post('/api/sync/pull', { preHandler: [fastify.authenticate] }, async (req) => {
+fastify.post('/api/sync/pull', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { last_sync_time } = req.body || {};
-  const since = last_sync_time || '1970-01-01T00:00:00.000Z';
-  const accounts = db.prepare('SELECT * FROM accounts WHERE user_id = ? AND updated_at > ?').all(req.userId, since);
-  const categories = db.prepare('SELECT * FROM categories WHERE user_id = ? AND updated_at > ?').all(req.userId, since);
-  const transactions = db.prepare('SELECT * FROM transactions WHERE user_id = ? AND updated_at > ?').all(req.userId, since);
-  const itemCategories = db.prepare('SELECT * FROM item_categories WHERE user_id = ? AND updated_at > ?').all(req.userId, since);
-  const items = db.prepare('SELECT * FROM items WHERE user_id = ? AND updated_at > ?').all(req.userId, since);
-  const itemChecks = db.prepare('SELECT * FROM item_checks WHERE user_id = ? AND created_at > ?').all(req.userId, since);
+  const cursor = last_sync_time ?? '1970-01-01T00:00:00.000Z';
+  if (typeof cursor !== 'string' || !Number.isFinite(Date.parse(cursor))) {
+    return reply.code(400).send({ code: 400, msg: '无效的同步时间' });
+  }
+  const since = new Date(cursor).toISOString();
+  const accounts = db.prepare('SELECT * FROM accounts WHERE user_id = ? AND updated_at >= ?').all(req.userId, since);
+  const categories = db.prepare('SELECT * FROM categories WHERE user_id = ? AND updated_at >= ?').all(req.userId, since);
+  const transactions = db.prepare('SELECT * FROM transactions WHERE user_id = ? AND (updated_at >= ? OR received_at >= ?)').all(req.userId, since, since);
+  const itemCategories = db.prepare('SELECT * FROM item_categories WHERE user_id = ? AND updated_at >= ?').all(req.userId, since);
+  const items = db.prepare('SELECT * FROM items WHERE user_id = ? AND (updated_at >= ? OR received_at >= ?)').all(req.userId, since, since);
+  const itemChecks = db.prepare('SELECT * FROM item_checks WHERE user_id = ? AND (created_at >= ? OR received_at >= ?)').all(req.userId, since, since);
   return ok({ server_time: nowISO(), accounts, categories, transactions, itemCategories, items, itemChecks });
 });
 
 // 增量推送：客户端把本地变更推上来（时间戳 LWW 冲突策略；盘点记录按 sync_id 幂等去重）
-fastify.post('/api/sync/push', { preHandler: [fastify.authenticate] }, async (req) => {
+fastify.post('/api/sync/push', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { transactions = [], accounts = [], categories = [], itemCategories = [], items = [], itemChecks = [] } = req.body || {};
-  const results = { accepted: 0, conflicts: 0, errors: [] };
+  if (![transactions, accounts, categories, itemCategories, items, itemChecks].every(Array.isArray)) {
+    return reply.code(400).send({ code: 400, msg: '同步数据必须为列表' });
+  }
+  const receipts = { transactions: [], items: [], itemChecks: [] };
+  const results = { accepted: 0, conflicts: 0, errors: [], receiptCursor: true, receipts };
+  const received = nowISO();
+  function reject(record, error, kind) {
+    results.errors.push({ sync_id: validSyncId(record?.sync_id) ? record.sync_id : null, error, kind });
+  }
+  function confirm(kind, record, changed) {
+    if (changed) results.accepted++;
+    else results.conflicts++;
+    receipts[kind].push(record.sync_id);
+  }
+  function validateVersion(record) {
+    if (!validSyncId(record?.sync_id)) return '缺少同步标识';
+    if (![undefined, 0, 1, false, true].includes(record.is_deleted)) return '无效的删除状态';
+    for (const timestamp of [record.created_at, record.updated_at]) {
+      if (timestamp == null) continue;
+      if (typeof timestamp !== 'string' || timestamp.length !== 24 || !Number.isFinite(Date.parse(timestamp))
+          || new Date(timestamp).toISOString() !== timestamp) return '无效的同步时间';
+    }
+    return null;
+  }
+  const resolve = require('./sync-metadata')(
+    db, req.userId, { accounts, categories, itemCategories }, received, results,
+    { validateVersion, validName, validColor, validBalance }, reject
+  );
 
+  const findTx = db.prepare('SELECT id, created_at, updated_at FROM transactions WHERE user_id = ? AND sync_id = ?');
+  const findItem = db.prepare('SELECT id, created_at, updated_at FROM items WHERE user_id = ? AND sync_id = ?');
+  function matchesIdentity(record, current) {
+    if (record.id != null && record.id !== 0 && (!validId(record.id) || record.id !== current?.id)) return false;
+    return !current || !record.created_at || current.created_at === record.created_at;
+  }
   const upsertTx = db.prepare(`
-    INSERT INTO transactions (user_id, sync_id, account_id, category_id, type, amount, description, date, is_deleted, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO transactions (user_id, sync_id, account_id, category_id, type, amount, description, date, is_deleted, created_at, updated_at, received_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_id) DO UPDATE SET
       amount = excluded.amount, description = excluded.description, date = excluded.date,
       type = excluded.type, account_id = excluded.account_id, category_id = excluded.category_id,
-      is_deleted = excluded.is_deleted, updated_at = excluded.updated_at
-    WHERE excluded.updated_at > transactions.updated_at
+      is_deleted = excluded.is_deleted, updated_at = excluded.updated_at, received_at = excluded.received_at
+    WHERE excluded.user_id = transactions.user_id AND excluded.updated_at > transactions.updated_at
   `);
   const upsertItem = db.prepare(`
-    INSERT INTO items (user_id, sync_id, category_id, name, quantity, unit, location, expire_date, threshold, note, is_deleted, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO items (user_id, sync_id, category_id, name, quantity, unit, location, expire_date, threshold, note, is_deleted, created_at, updated_at, received_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_id) DO UPDATE SET
       quantity = excluded.quantity, location = excluded.location, expire_date = excluded.expire_date,
       threshold = excluded.threshold, note = excluded.note, category_id = excluded.category_id, name = excluded.name,
-      is_deleted = excluded.is_deleted, updated_at = excluded.updated_at
-    WHERE excluded.updated_at > items.updated_at
+      unit = excluded.unit, is_deleted = excluded.is_deleted, updated_at = excluded.updated_at, received_at = excluded.received_at
+    WHERE excluded.user_id = items.user_id AND excluded.updated_at > items.updated_at
   `);
   const insertCheck = db.prepare(`
-    INSERT INTO item_checks (user_id, sync_id, item_id, date, quantity, note, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO item_checks (user_id, sync_id, item_id, date, quantity, note, created_at, received_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_id) DO NOTHING
   `);
-  const insertItemCategory = db.prepare(`
-    INSERT INTO item_categories (user_id, name, icon, color, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, name) DO UPDATE SET icon = excluded.icon, color = excluded.color, updated_at = excluded.updated_at
-  `);
-
-  for (const tx of transactions) {
+  for (const record of transactions) {
     try {
+      const tx = {
+        ...record,
+        account_id: resolve('accounts', record?.account_id, record?.account_sync_id),
+        category_id: resolve('categories', record?.category_id, record?.category_sync_id),
+      };
+      const error = validateVersion(tx) || validateTx(tx, req.userId);
+      if (error) { reject(tx, error, 'transactions'); continue; }
+      const current = findTx.get(req.userId, tx.sync_id);
+      if (!matchesIdentity(tx, current)) { reject(tx, '交易标识不匹配', 'transactions'); continue; }
       const res = upsertTx.run(
         req.userId, tx.sync_id, tx.account_id, tx.category_id, tx.type,
         round2(Number(tx.amount)), tx.description ?? '', tx.date,
-        tx.is_deleted ? 1 : 0, tx.created_at || nowISO(), tx.updated_at || nowISO()
+        tx.is_deleted ? 1 : 0, tx.created_at || received, tx.updated_at || current?.updated_at || received, received
       );
-      if (res.changes > 0) results.accepted++;
-      else results.conflicts++;
-    } catch (e) {
-      results.errors.push({ sync_id: tx.sync_id, error: e.message });
+      if (res.changes || current) confirm('transactions', tx, res.changes);
+      else reject(tx, '同步标识冲突', 'transactions');
+    } catch {
+      reject(record, '交易保存失败', 'transactions');
     }
   }
-  for (const item of items) {
+  const failedItems = new Set();
+  for (const record of items) {
     try {
+      const item = {
+        ...record,
+        category_id: resolve('itemCategories', record?.category_id, record?.category_sync_id),
+      };
+      failedItems.add(item.sync_id);
+      const error = validateVersion(item) || validateItem(item, req.userId);
+      if (error) { reject(item, error, 'items'); continue; }
+      const current = findItem.get(req.userId, item.sync_id);
+      if (!matchesIdentity(item, current)) { reject(item, '物品标识不匹配', 'items'); continue; }
       const res = upsertItem.run(
         req.userId, item.sync_id, item.category_id, item.name, Number(item.quantity) || 0,
         item.unit || '个', item.location ?? '', item.expire_date || null, Number(item.threshold) || 0,
-        item.note ?? '', item.is_deleted ? 1 : 0, item.created_at || nowISO(), item.updated_at || nowISO()
+        item.note ?? '', item.is_deleted ? 1 : 0, item.created_at || received, item.updated_at || current?.updated_at || received, received
       );
-      if (res.changes > 0) results.accepted++;
-      else results.conflicts++;
-    } catch (e) {
-      results.errors.push({ sync_id: item.sync_id, error: e.message });
+      if (res.changes || current) confirm('items', item, res.changes);
+      else { reject(item, '同步标识冲突', 'items'); continue; }
+      failedItems.delete(item.sync_id);
+    } catch {
+      reject(record, '物品保存失败', 'items');
     }
   }
+  const parentFields = 'SELECT id, sync_id, is_deleted, updated_at FROM items WHERE user_id = ? AND ';
+  const byKey = db.prepare(parentFields + 'sync_id = ?');
+  const byId = db.prepare(parentFields + 'id = ?');
   for (const chk of itemChecks) {
     try {
+      const error = validateVersion(chk);
+      if (error || !validDay(chk.date) || !validQuantity(chk.quantity) || typeof (chk.note ?? '') !== 'string') {
+        reject(chk, error || '请检查盘点日期和数量', 'itemChecks');
+        continue;
+      }
+      const parent = chk.item_sync_id != null
+        ? validSyncId(chk.item_sync_id) && byKey.get(req.userId, chk.item_sync_id)
+        : validId(chk.item_id) && byId.get(req.userId, chk.item_id);
+      if (!parent || failedItems.has(parent.sync_id) || (validId(chk.item_id) && parent.id !== chk.item_id)
+          || (parent.is_deleted && (!chk.created_at || chk.created_at > parent.updated_at))) {
+        reject(chk, '请先同步对应物品', 'itemChecks');
+        continue;
+      }
       const res = insertCheck.run(
-        req.userId, chk.sync_id, chk.item_id, chk.date, Number(chk.quantity) || 0, chk.note ?? '', chk.created_at || nowISO()
+        req.userId, chk.sync_id, parent.id, chk.date, chk.quantity, chk.note ?? '', chk.created_at || received, received
       );
-      if (res.changes > 0) results.accepted++;
-    } catch (e) {
-      results.errors.push({ sync_id: chk.sync_id, error: e.message });
+      if (res.changes || db.prepare('SELECT 1 FROM item_checks WHERE user_id = ? AND sync_id = ? AND item_id = ? AND date = ? AND quantity = ? AND note = ?')
+        .get(req.userId, chk.sync_id, parent.id, chk.date, chk.quantity, chk.note ?? '')) {
+        confirm('itemChecks', chk, res.changes);
+      } else reject(chk, '同步标识冲突', 'itemChecks');
+    } catch {
+      reject(chk, '盘点记录保存失败', 'itemChecks');
     }
   }
-  for (const ic of itemCategories) {
-    try {
-      const res = insertItemCategory.run(req.userId, ic.name, ic.icon || '📦', ic.color || '#64748b', ic.created_at || nowISO(), ic.updated_at || nowISO());
-      if (res.changes > 0) results.accepted++;
-    } catch (e) {
-      results.errors.push({ sync_id: ic.name, error: e.message });
-    }
-  }
-  // 账户/分类推送留接口，当前移动端以拉取服务器数据为准
   return ok({ server_time: nowISO(), ...results });
 });
 
@@ -397,12 +436,12 @@ fastify.get('/api/item-categories', { preHandler: [fastify.authenticate] }, asyn
 
 fastify.post('/api/item-categories', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { name, icon = '📦', color = '#64748b' } = req.body || {};
-  if (!name) return reply.code(400).send({ code: 400, msg: '分类名不能为空' });
+  if (!validName(name) || !validName(icon) || !validColor(color)) return reply.code(400).send({ code: 400, msg: '请检查分类名、图标和颜色' });
   const ts = nowISO();
   try {
     const res = db.prepare(
       'INSERT INTO item_categories (user_id, name, icon, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(req.userId, name, icon, color, ts, ts);
+    ).run(req.userId, name.trim(), icon, color, ts, ts);
     return ok({ id: Number(res.lastInsertRowid) });
   } catch {
     return reply.code(400).send({ code: 400, msg: '同名分类已存在' });
@@ -410,7 +449,7 @@ fastify.post('/api/item-categories', { preHandler: [fastify.authenticate] }, asy
 });
 
 fastify.delete('/api/item-categories/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
-  const used = db.prepare('SELECT COUNT(*) AS c FROM items WHERE category_id = ? AND is_deleted = 0').get(req.params.id).c;
+  const used = db.prepare('SELECT COUNT(*) AS c FROM items WHERE category_id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId).c;
   if (used > 0) return reply.code(400).send({ code: 400, msg: '该分类下有物品，无法删除' });
   db.prepare('UPDATE item_categories SET is_deleted = 1, updated_at = ? WHERE id = ? AND user_id = ?')
     .run(nowISO(), req.params.id, req.userId);
@@ -422,26 +461,38 @@ const ITEM_FIELDS = 'i.id, i.sync_id, i.category_id, i.name, i.quantity, i.unit,
 
 function validateItem(body, userId) {
   const { category_id, name, quantity, unit = '个', location = '', expire_date, threshold } = body || {};
-  if (!name || !name.trim()) return '物品名不能为空';
-  if (!(Number(quantity) >= 0)) return '数量不能为负';
+  if (typeof name !== 'string' || !name.trim()) return '物品名不能为空';
+  if (!validQuantity(quantity)) return '数量必须是非负数';
+  if (!validId(category_id)) return '请选择物品分类';
+  if (body.sync_id != null && !validSyncId(body.sync_id)) return '同步标识错误';
+  if ([unit, location, body.note ?? ''].some(field => typeof field !== 'string')) return '请检查物品信息';
   const cat = db.prepare('SELECT id FROM item_categories WHERE id = ? AND user_id = ? AND is_deleted = 0').get(category_id, userId);
   if (!cat) return '物品分类不存在';
-  if (expire_date && !/^\d{4}-\d{2}-\d{2}$/.test(expire_date)) return '保质期格式应为 YYYY-MM-DD';
-  if (threshold !== undefined && threshold !== null && !(Number(threshold) >= 0)) return '阈值不能为负';
+  if (expire_date && !validDay(expire_date)) return '请填写有效的保质期日期';
+  if (threshold != null && !validQuantity(threshold)) return '阈值必须是非负数';
   return null;
 }
 
-fastify.get('/api/items', { preHandler: [fastify.authenticate] }, async (req) => {
+fastify.get('/api/items', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const { category_id, q, expire } = req.query;
+  if ((q != null && (typeof q !== 'string' || q.length > 100)) ||
+      (category_id && category_id !== '0' && !validId(Number(category_id))) ||
+      (expire && !['expired', 'expiring', 'low'].includes(expire))) {
+    return reply.code(400).send({ code: 400, msg: '请检查库存筛选条件' });
+  }
   const where = ['i.user_id = ?', 'i.is_deleted = 0'];
   const params = [req.userId];
-  if (category_id) { where.push('i.category_id = ?'); params.push(category_id); }
-  if (q) { where.push('(i.name LIKE ? OR i.location LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
-  if (expire === 'expiring') { where.push("i.expire_date IS NOT NULL AND i.expire_date <= date('now', '+30 day')"); }
-  if (expire === 'expired') { where.push("i.expire_date IS NOT NULL AND i.expire_date < date('now')"); }
+  if (Number(category_id)) { where.push('i.category_id = ?'); params.push(Number(category_id)); }
+  if (q) {
+    where.push(`(instr(lower(i.name), lower(?)) OR instr(lower(i.location), lower(?)) OR instr(lower(i.note), lower(?)))`);
+    params.push(q, q, q);
+  }
+  const today = dayInShanghai();
+  if (expire === 'expiring') { where.push("i.expire_date BETWEEN ? AND date(?, '+30 day')"); params.push(today, today); }
+  if (expire === 'expired') { where.push("i.expire_date < ?"); params.push(today); }
   if (expire === 'low') { where.push('(i.threshold > 0 AND i.quantity <= i.threshold)'); }
   const rows = db.prepare(`SELECT ${ITEM_FIELDS} FROM items i
-    JOIN item_categories c ON c.id = i.category_id
+    JOIN item_categories c ON c.id = i.category_id AND c.user_id = i.user_id
     WHERE ${where.join(' AND ')} ORDER BY i.expire_date IS NULL, i.name`).all(...params);
   return ok(rows);
 });
@@ -449,38 +500,32 @@ fastify.get('/api/items', { preHandler: [fastify.authenticate] }, async (req) =>
 fastify.post('/api/items', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const err = validateItem(req.body, req.userId);
   if (err) return reply.code(400).send({ code: 400, msg: err });
-  const { sync_id = null, category_id, name, quantity, unit = '个', location = '', expire_date = null, threshold = 0, note = '' } = req.body;
+  const { category_id, name, quantity, unit = '个', location = '', expire_date = null, threshold = 0, note = '' } = req.body;
+  const sync_id = req.body.sync_id ?? randomUUID();
   const ts = nowISO();
-  try {
-    const res = db.prepare(`
-      INSERT INTO items (user_id, sync_id, category_id, name, quantity, unit, location, expire_date, threshold, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(req.userId, sync_id, category_id, name.trim(), Number(quantity) || 0, unit, location,
-      expire_date || null, Number(threshold) || 0, note || '', ts, ts);
-    return ok({ id: Number(res.lastInsertRowid) });
-  } catch {
-    const row = db.prepare('SELECT id FROM items WHERE sync_id = ?').get(sync_id);
-    return ok({ id: row?.id, duplicated: true });
-  }
+  const res = db.prepare(`
+    INSERT INTO items (user_id, sync_id, category_id, name, quantity, unit, location, expire_date, threshold, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sync_id) DO NOTHING
+  `).run(req.userId, sync_id, category_id, name.trim(), quantity, unit, location,
+    expire_date || null, threshold ?? 0, note || '', ts, ts);
+  if (res.changes) return ok({ id: Number(res.lastInsertRowid) });
+  return duplicate(reply, db.prepare('SELECT id FROM items WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId));
 });
 
 fastify.put('/api/items/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const row = db.prepare('SELECT * FROM items WHERE id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId);
   if (!row) return reply.code(404).send({ code: 404, msg: '物品不存在' });
+  if (!checkVersion(req, reply, row)) return;
   const body = { ...row, ...(req.body || {}) };
   const err = validateItem(body, req.userId);
   if (err) return reply.code(400).send({ code: 400, msg: err });
+  const received = nowISO();
   db.prepare(`
     UPDATE items SET category_id = ?, name = ?, quantity = ?, unit = ?, location = ?,
-      expire_date = ?, threshold = ?, note = ?, updated_at = ? WHERE id = ?
+      expire_date = ?, threshold = ?, note = ?, updated_at = ?, received_at = ? WHERE id = ?
   `).run(body.category_id, body.name.trim(), Number(body.quantity) || 0, body.unit || '个',
-    body.location ?? '', body.expire_date || null, Number(body.threshold) || 0, body.note ?? '', nowISO(), row.id);
-  return ok();
-});
-
-fastify.delete('/api/items/:id', { preHandler: [fastify.authenticate] }, async (req) => {
-  db.prepare('UPDATE items SET is_deleted = 1, updated_at = ? WHERE id = ? AND user_id = ?')
-    .run(nowISO(), req.params.id, req.userId);
+    body.location ?? '', body.expire_date || null, Number(body.threshold) || 0, body.note ?? '',
+    nextUpdate(row.updated_at, received), received, row.id);
   return ok();
 });
 
@@ -489,22 +534,36 @@ fastify.delete('/api/items/:id', { preHandler: [fastify.authenticate] }, async (
 fastify.post('/api/items/:id/check', { preHandler: [fastify.authenticate] }, async (req, reply) => {
   const row = db.prepare('SELECT * FROM items WHERE id = ? AND user_id = ? AND is_deleted = 0').get(req.params.id, req.userId);
   if (!row) return reply.code(404).send({ code: 404, msg: '物品不存在' });
-  const { quantity, date, note = '', sync_id = null } = req.body || {};
-  if (!(Number(quantity) >= 0)) return reply.code(400).send({ code: 400, msg: '盘点数量不能为负' });
-  const checkDate = date || row.updated_at.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(checkDate)) return reply.code(400).send({ code: 400, msg: '日期格式 YYYY-MM-DD' });
+  const { quantity, date = dayInShanghai(), note = '' } = req.body || {};
+  const syncId = req.body?.sync_id ?? randomUUID();
+  if (!validQuantity(quantity) || !validDay(date) || !validSyncId(syncId) || typeof note !== 'string') {
+    return reply.code(400).send({ code: 400, msg: '请检查盘点数量、日期和备注' });
+  }
 
   const ts = nowISO();
+  db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?').run(Number(quantity) || 0, ts, row.id);
     const res = db.prepare(`
       INSERT INTO item_checks (user_id, sync_id, item_id, date, quantity, note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(req.userId, sync_id, row.id, checkDate, Number(quantity) || 0, note || '', ts);
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sync_id) DO NOTHING
+    `).run(req.userId, syncId, row.id, date, quantity, note, ts);
+    if (!res.changes) {
+      db.exec('ROLLBACK');
+      const check = db.prepare('SELECT id FROM item_checks WHERE sync_id = ? AND user_id = ? AND item_id = ?')
+        .get(syncId, req.userId, row.id);
+      return duplicate(reply, check, 'checkId');
+    }
+    if (!checkVersion(req, reply, row)) {
+      db.exec('ROLLBACK');
+      return;
+    }
+    db.prepare('UPDATE items SET quantity = ?, updated_at = ?, received_at = ? WHERE id = ?')
+      .run(quantity, nextUpdate(row.updated_at, ts), ts, row.id);
+    db.exec('COMMIT');
     return ok({ checkId: Number(res.lastInsertRowid) });
-  } catch {
-    const chk = db.prepare('SELECT id FROM item_checks WHERE sync_id = ?').get(sync_id);
-    return ok({ checkId: chk?.id, duplicated: true });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 });
 
@@ -518,20 +577,28 @@ fastify.get('/api/items/:id/checks', { preHandler: [fastify.authenticate] }, asy
 // 返回临期(30天内)/已过期/低库存三个列表，供首页提醒
 fastify.get('/api/inventory/summary', { preHandler: [fastify.authenticate] }, async (req) => {
   const base = `FROM items i WHERE i.user_id = ? AND i.is_deleted = 0`;
-  const expired = db.prepare(`SELECT i.id, i.name, i.quantity, i.unit, i.expire_date ${base} AND i.expire_date IS NOT NULL AND i.expire_date < date('now')`).all(req.userId);
-  const expiring = db.prepare(`SELECT i.id, i.name, i.quantity, i.unit, i.expire_date ${base} AND i.expire_date IS NOT NULL AND i.expire_date >= date('now') AND i.expire_date <= date('now', '+30 day')`).all(req.userId);
+  const today = dayInShanghai();
+  const dated = db.prepare(`SELECT i.id, i.name, i.quantity, i.unit, i.expire_date,
+    CAST(julianday(i.expire_date) - julianday(?) AS INTEGER) AS days
+    ${base} AND i.expire_date <= date(?, '+30 day') ORDER BY i.expire_date`).all(today, req.userId, today);
   const lowStock = db.prepare(`SELECT i.id, i.name, i.quantity, i.unit, i.threshold ${base} AND i.threshold > 0 AND i.quantity <= i.threshold`).all(req.userId);
   const total = db.prepare(`SELECT COUNT(*) AS c ${base}`).get(req.userId).c;
   return ok({
     total,
-    expired: expired.map((r) => ({ ...r, days: Math.floor((Date.now() - new Date(r.expire_date)) / 86400000) })),
-    expiring: expiring.map((r) => ({ ...r, days: Math.floor((new Date(r.expire_date) - Date.now()) / 86400000) })),
+    expired: dated.filter(row => row.days < 0).map(row => ({ ...row, days: -row.days })),
+    expiring: dated.filter(row => row.days != null && row.days >= 0),
     lowStock,
   });
 });
 
 // ==================== 启动 ====================
 }
-main().then(() => fastify.listen({ port: PORT, host: '0.0.0.0' })).then(() => {
-  console.log(`✅ LifeCost 后端已启动: http://localhost:${PORT}`);
-});
+module.exports = async function buildServer() {
+  await main();
+  return fastify;
+};
+if (require.main === module) {
+  main().then(() => fastify.listen({ port: Number(PORT), host: process.env.HOST || '127.0.0.1' })).then(() => {
+    console.log(`✅ LifeCost 后端已启动: http://localhost:${PORT}`);
+  });
+}

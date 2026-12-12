@@ -1,0 +1,197 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright-core');
+const { PNG } = require('pngjs');
+const jsQR = require('jsqr');
+const temp = fs.mkdtempDisposableSync(path.join(require('node:os').tmpdir(), 'lifecost-ui-'));
+delete process.env.LIFECOST_WEB_DIR;
+process.env.LIFECOST_DATA_DIR = temp.path;
+process.env.REGISTRATION_ENABLED = 'true';
+process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+const { db } = require('../db');
+let browser, server;
+
+async function main() {
+  server = await require('../server')();
+  const origin = await server.listen({ host: '127.0.0.1', port: 0 });
+  const email = 'browser@example.test';
+  const password = 'sample-pass-only';
+  const post = async (url, payload, token = '') => {
+    const response = await server.inject({ method: 'POST', url: '/api/' + url,
+      payload, headers: token ? { authorization: 'Bearer ' + token } : {} });
+    assert.equal(response.statusCode, 200, url);
+    return response.json().data;
+  };
+  const { token } = await post('auth/register', { email, password });
+  const data = await post('sync', {}, token);
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  for (const [name, amount, description, index] of [
+    ['工资', 8500, '十二月工资', 3], ['交通', 18, '地铁充值', 1], ['购物', 309, '生活用品', 2], ['餐饮', 28.5, '午饭 #出差', 1],
+  ]) {
+    const category = data.categories.find(entry => entry.name === name);
+    await post('transactions', { type: category.type, account_id: data.accounts[index].id, category_id: category.id, amount, description, date: today }, token);
+  }
+  await post('items', { name: '鲜牛奶', category_id: data.itemCategories[0].id, quantity: 3, unit: '瓶', location: '冰箱', expire_date: today }, token);
+  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+  const context = await browser.newContext({ viewport: { width: 1140, height: 946 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', error => { errors.push(error.message); console.log('Page error', error.message); });
+  page.on('console', msg => { if (msg.type() === 'warning' && msg.text().includes('Alpine')) console.log('Alpine', msg.text().slice(0, 220)); });
+  page.on('dialog', dialog => dialog.accept());
+  const button = name => page.getByRole('button', { name, exact: true });
+  const click = name => button(name).click();
+  const see = text => page.getByText(text, { exact: true }).first().waitFor({ state: 'visible' });
+  const field = name => page.getByLabel(name, { exact: true });
+  const download = async name => {
+    const ready = page.waitForEvent('download');
+    await click(name);
+    return fs.readFileSync(await (await ready).path(), 'utf8');
+  };
+  const narrow = async name => {
+    await page.setViewportSize({ width: 360, height: 820 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, 'overflow ' + name);
+  };
+  await page.goto(origin);
+  await field('邮箱').fill(email);
+  await field('密码').fill(password);
+  await click('登录');
+  await see('共 4 笔');
+  await narrow('list');
+  await field('搜索账单').fill('#出差');
+  await see('共 1 笔');
+  assert.ok((await download('导出筛选结果')).includes('午饭 #出差'));
+  await click('编辑');
+  const editAccount = field('修改账单账户');
+  assert.equal(await editAccount.inputValue(), String(data.accounts[1].id));
+  await editAccount.selectOption(String(data.accounts[2].id));
+  await click('保存修改');
+  await see(today + ' · 支付宝 · 午饭 #出差');
+  await click('再记一笔');
+  assert.equal(await field('记账账户').inputValue(), String(data.accounts[2].id));
+  await field('记账金额').fill('9.8');
+  await click('保存');
+  await see('共 2 笔');
+  await button('删除').first().click();
+  await see('共 1 笔');
+  await click('管理');
+  await click('恢复');
+  await see('暂无已删除的账单或物品');
+  await click('账单');
+  await see('共 2 笔');
+  await click('重置');
+  await see('共 5 笔');
+  await field('按收支筛选').selectOption('income');
+  await see('共 1 笔');
+  await see('+8,500.00');
+  console.log('Password login, search, CSV, duplicate, delete, trash restoration and filtering passed');
+  await click('统计');
+  await click('设置预算');
+  await field('月度预算金额').fill('400');
+  await click('保存预算');
+  await see('即将用完 · 还可支出 ¥34.70');
+  await narrow('budget');
+  await page.setViewportSize({ width: 1140, height: 940 });
+  await click('调整预算');
+  await field('月度预算金额').fill('300');
+  await click('保存预算');
+  await see('已超支 ¥65.30');
+  await page.locator('.month-col').first().click();
+  await see('设置预算');
+  await click('回到本月');
+  await see('已超支 ¥65.30');
+  await click('调整预算');
+  await click('移除');
+  await see('设置预算');
+  console.log('Budget warning, overspend, month switching, removal and chart passed');
+  await click('库存');
+  const filtered = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/items' && url.searchParams.get('q') === '冰箱';
+  });
+  await field('搜索物品').fill('冰箱');
+  await filtered;
+  await click('编辑');
+  assert.equal(await field('物品分类').inputValue(), String(data.itemCategories[0].id));
+  await click('取消编辑');
+  await click('盘点与历史');
+  await field('实际数量').fill('2');
+  await field('盘点备注（可选）').fill('晚餐后');
+  await click('确认盘点');
+  await page.getByText('2瓶 · 冰箱', { exact: false }).waitFor();
+  await click('盘点与历史');
+  await see('晚餐后');
+  await narrow('checks');
+  await click('取消');
+  await click('删除');
+  await see('没有符合筛选条件的物品');
+  await click('管理');
+  await click('恢复');
+  await see('暂无已删除的账单或物品');
+  await click('＋ 添加账户');
+  await field('名称').fill('交通卡');
+  await field('初始余额（元）').fill('100.55');
+  await click('保存');
+  await see('交通卡');
+  await click('编辑账户 交通卡');
+  await field('名称').fill('公交卡');
+  await click('保存');
+  await see('公交卡');
+  await click('添加收支分类');
+  await field('名称').fill('零食');
+  await click('保存');
+  await page.locator('.modal-mask').waitFor({ state: 'hidden' });
+  const json = JSON.parse(await download('导出个人数据'));
+  assert.ok(json.categories.some(row => row.name === '零食'));
+  assert.equal(json.item_checks[0].note, '晚餐后');
+  assert.equal(json.transactions.length, 5);
+  assert.equal(json.transactions.filter(row => row.description === '午饭 #出差' && row.account_id === data.accounts[2].id).length, 2);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await narrow('manage');
+  console.log('Check history, item restoration, account editing, categories, JSON and narrow screens passed');
+  await click('修改登录密码');
+  await field('当前密码').fill(password);
+  await page.locator('#new-password').fill('a-new-demo-password');
+  await field('再次输入新密码').fill('a-new-demo-password');
+  await click('修改密码并退出');
+  await see('密码已修改，请使用新密码登录');
+  const old = await server.inject({ method: 'GET', url: '/api/accounts', headers: { authorization: 'Bearer ' + token } });
+  assert.equal(old.statusCode, 401);
+  const login = await post('auth/login', { email, password: 'a-new-demo-password' });
+  await click('手机扫码');
+  const png = PNG.sync.read(Buffer.from((await page.getByAltText('LifeCost 网页登录二维码').getAttribute('src')).split(',')[1], 'base64'));
+  const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+  assert.ok(qr.data.startsWith('https://cost.mcylyr.cn/login/qr#'));
+  const id = qr.data.split('#')[1];
+  const info = await post('auth/qr/inspect', { id }, login.token);
+  await see(info.verificationCode);
+  await post('auth/qr/decide', { id, approve: true }, login.token);
+  await see('共 5 笔');
+  const qrToken = await page.evaluate(() => localStorage.getItem('lifecost_token'));
+  const sessionStatus = async secret => (await server.inject({
+    method: 'GET', url: '/api/accounts', headers: { authorization: `Bearer ${secret}` },
+  })).statusCode;
+  assert.equal(await sessionStatus(qrToken), 200);
+  await click('退出');
+  await see('登录 LifeCost');
+  const deadline = Date.now() + 5000;
+  while (await sessionStatus(qrToken) === 200 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(await sessionStatus(qrToken), 401);
+  assert.equal(await sessionStatus(login.token), 200);
+  assert.deepEqual(errors, []);
+  console.log('Password change, all sessions invalidated, QR decode, simulated approval and logout passed');
+}
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(async () => {
+  await browser?.close();
+  await server?.close();
+  db.close();
+  temp.remove();
+});

@@ -12,18 +12,21 @@ import com.lifecost.app.net.ItemCategoryDto
 import com.lifecost.app.net.ItemCheckDto
 import com.lifecost.app.net.ItemDto
 import com.lifecost.app.net.TransactionDto
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.format.DateTimeFormatterBuilder
 import java.util.UUID
 
 /** 实体 <-> DTO 转换 + 公共工具 */
 object Mappers {
-    private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-        timeZone = java.util.TimeZone.getTimeZone("UTC")
-    }
+    private val isoFormat = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
 
-    fun nowIso(): String = isoFormat.format(Date())
+    fun nowIso(): String = isoFormat.format(Instant.now())
+
+    fun nextUpdate(previous: String): String {
+        val now = nowIso()
+        if (now > previous) return now
+        return isoFormat.format(Instant.parse(previous).plusMillis(1))
+    }
 
     fun newSyncId(prefix: String = "android"): String =
         "$prefix-${UUID.randomUUID()}"
@@ -44,7 +47,7 @@ object Mappers {
 
     // ---- Account ----
     fun AccountEntity.toDto() = AccountDto(
-        id = id, name = name, type = type, balance = balance,
+        id = id, sync_id = syncId, name = name, type = type, balance = balance,
         initial_balance = initialBalance, is_deleted = isDeleted,
         created_at = createdAt, updated_at = updatedAt,
     )
@@ -53,33 +56,33 @@ object Mappers {
         id = id, name = name, type = type, balance = balance ?: 0.0,
         initialBalance = initial_balance ?: 0.0, isDeleted = is_deleted,
         createdAt = created_at, updatedAt = updated_at,
-        syncId = newSyncId("acct"), // 后端账户无 sync_id 字段，本地生成仅作主键辅助
+        syncId = sync_id?.takeIf { it.isNotBlank() } ?: "server:accounts:$id",
         pendingSync = pending,
     )
 
     // ---- Category ----
     fun CategoryEntity.toDto() = CategoryDto(
-        id = id, name = name, type = type, color = color, is_deleted = isDeleted,
+        id = id, sync_id = syncId, name = name, type = type, color = color, is_deleted = isDeleted,
         created_at = createdAt, updated_at = updatedAt,
     )
 
     fun CategoryDto.toEntity(pending: Int = 0) = CategoryEntity(
         id = id, name = name, type = type, color = color, isDeleted = is_deleted,
         createdAt = created_at, updatedAt = updated_at,
-        syncId = newSyncId("cat"),
+        syncId = sync_id?.takeIf { it.isNotBlank() } ?: "server:categories:$id",
         pendingSync = pending,
     )
 
     // ---- Item Category ----
     fun ItemCategoryEntity.toDto() = ItemCategoryDto(
-        id = id, name = name, icon = icon, color = color, is_deleted = isDeleted,
+        id = id, sync_id = syncId, name = name, icon = icon, color = color, is_deleted = isDeleted,
         created_at = createdAt, updated_at = updatedAt,
     )
 
     fun ItemCategoryDto.toEntity(pending: Int = 0) = ItemCategoryEntity(
         id = id, name = name, icon = icon, color = color, isDeleted = is_deleted,
         createdAt = created_at, updatedAt = updated_at,
-        syncId = newSyncId("icat"),
+        syncId = sync_id?.takeIf { it.isNotBlank() } ?: "server:itemCategories:$id",
         pendingSync = pending,
     )
 

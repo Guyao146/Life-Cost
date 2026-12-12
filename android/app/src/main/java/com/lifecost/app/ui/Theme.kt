@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.toColorInt
 
 // ==================== 品牌常量 ====================
 // 樱落设计体系：色彩 token 角色固定、明暗同构，取值参考设计规范
@@ -19,6 +20,9 @@ import androidx.compose.ui.unit.dp
 val BrandSakura = Color(0xFFB84D66)
 val BrandViolet = Color(0xFF7C3AED)
 val BrandBrush = Brush.linearGradient(listOf(BrandSakura, BrandViolet))
+
+fun categoryColor(value: String?): Color =
+    runCatching { Color((value ?: "#64748B").toColorInt()) }.getOrDefault(Color(0xFF64748B))
 
 // 扩展语义色：临期警示（琥珀），明暗同构
 private val WarnLight = Color(0xFFB45309)

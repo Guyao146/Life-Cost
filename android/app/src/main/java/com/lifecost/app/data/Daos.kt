@@ -9,7 +9,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AccountDao {
-    @Query("SELECT * FROM accounts WHERE isDeleted = 0 ORDER BY id")
+    @Query("""
+        SELECT a.id, a.name, a.type, a.initialBalance, a.isDeleted, a.createdAt,
+               a.updatedAt, a.syncId, a.pendingSync,
+               ROUND(a.initialBalance + COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END), 0), 2) AS balance
+        FROM accounts a LEFT JOIN transactions t ON t.accountId = a.id AND t.isDeleted = 0
+        WHERE a.isDeleted = 0 GROUP BY a.id ORDER BY a.id
+    """)
     fun observeAll(): Flow<List<AccountEntity>>
 
     @Query("SELECT * FROM accounts")
@@ -21,8 +27,11 @@ interface AccountDao {
     @Upsert
     suspend fun upsertAll(accounts: List<AccountEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(account: AccountEntity)
+
+    @Query("UPDATE accounts SET id = :newId, pendingSync = 1 WHERE id = :oldId")
+    suspend fun rekey(oldId: Int, newId: Int)
 
     @Query("UPDATE accounts SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: Int, ts: String)
@@ -35,7 +44,8 @@ interface AccountDao {
 }
 
 @Dao
-interface CategoryDao {    @Query("SELECT * FROM categories WHERE isDeleted = 0 ORDER BY type, id")
+interface CategoryDao {
+    @Query("SELECT * FROM categories WHERE isDeleted = 0 ORDER BY type, id")
     fun observeAll(): Flow<List<CategoryEntity>>
 
     @Query("SELECT * FROM categories")
@@ -47,8 +57,11 @@ interface CategoryDao {    @Query("SELECT * FROM categories WHERE isDeleted = 0 
     @Upsert
     suspend fun upsertAll(categories: List<CategoryEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(category: CategoryEntity)
+
+    @Query("UPDATE categories SET id = :newId, pendingSync = 1 WHERE id = :oldId")
+    suspend fun rekey(oldId: Int, newId: Int)
 
     @Query("UPDATE categories SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: Int, ts: String)
@@ -82,6 +95,19 @@ data class TxWithInfo(
 
 @Dao
 interface TransactionDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM transactions WHERE date = :day AND isDeleted = 0)")
+    suspend fun hasTransactionOn(day: String): Boolean
+
+    @Query("""
+        SELECT 'bill' AS kind, t.localId, t.syncId, t.updatedAt, COALESCE(c.name, '账单') AS name,
+               t.date AS detail, t.description AS note, t.amount AS value, t.type AS unit
+        FROM transactions t LEFT JOIN categories c ON t.categoryId = c.id WHERE t.isDeleted = 1
+        UNION ALL
+        SELECT 'item', localId, syncId, updatedAt, name, location, note, quantity, unit FROM items WHERE isDeleted = 1
+        ORDER BY updatedAt DESC, kind, localId DESC
+    """)
+    fun observeDeleted(): Flow<List<DeletedEntry>>
+
     @Query(
         """
         SELECT t.localId, t.id, t.syncId, t.accountId, t.categoryId, t.type, t.amount,
@@ -102,7 +128,7 @@ interface TransactionDao {
     fun query(
         start: String?, end: String?,
         accountId: Int, categoryId: Int, type: String?,
-        limit: Int = 200, offset: Int = 0,
+        limit: Int = -1, offset: Int = 0,
     ): Flow<List<TxWithInfo>>
 
     @Query("SELECT * FROM transactions WHERE isDeleted = 0")
@@ -120,11 +146,33 @@ interface TransactionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(tx: TransactionEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfNew(tx: TransactionEntity): Long
+
+    @Query("""
+        SELECT (SELECT COUNT(*) FROM transactions WHERE pendingSync = 1)
+             + (SELECT COUNT(*) FROM accounts WHERE pendingSync = 1)
+             + (SELECT COUNT(*) FROM categories WHERE pendingSync = 1)
+             + (SELECT COUNT(*) FROM item_categories WHERE pendingSync = 1)
+             + (SELECT COUNT(*) FROM items WHERE pendingSync = 1)
+             + (SELECT COUNT(*) FROM item_checks WHERE pendingSync = 1)
+    """)
+    fun observePendingCount(): Flow<Int>
+
     @Query("UPDATE transactions SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE localId = :localId")
     suspend fun softDelete(localId: Long, ts: String)
 
     @Query("SELECT * FROM transactions WHERE pendingSync = 1")
     suspend fun getPending(): List<TransactionEntity>
+
+    @Query("UPDATE transactions SET accountId = :newId WHERE accountId = :oldId AND (:oldId <= 0 OR pendingSync = 1 OR id = 0)")
+    suspend fun remapAccount(oldId: Int, newId: Int)
+
+    @Query("UPDATE transactions SET categoryId = :newId WHERE categoryId = :oldId AND (:oldId <= 0 OR pendingSync = 1 OR id = 0)")
+    suspend fun remapCategory(oldId: Int, newId: Int)
+
+    @Query("UPDATE transactions SET pendingSync = 1 WHERE id = 0 AND pendingSync = 0")
+    suspend fun recoverUnsent()
 
     @Query("UPDATE transactions SET pendingSync = 0 WHERE pendingSync = 1")
     suspend fun clearPending()
@@ -140,7 +188,7 @@ interface TransactionDao {
         WHERE isDeleted = 0 AND date >= :start AND date <= :end
         """
     )
-    suspend fun monthSummary(start: String, end: String): SummaryRow
+    fun monthSummary(start: String, end: String): Flow<SummaryRow>
 
     @Query(
         """
@@ -151,10 +199,14 @@ interface TransactionDao {
         GROUP BY t.categoryId ORDER BY total DESC
         """
     )
-    suspend fun byCategory(type: String, start: String, end: String): List<CategoryStatRow>
+    fun byCategory(type: String, start: String, end: String): Flow<List<CategoryStatRow>>
 }
 
 data class SummaryRow(val income: Double, val expense: Double, val count: Int)
+data class DeletedEntry(
+    val kind: String, val localId: Long, val syncId: String, val updatedAt: String,
+    val name: String, val detail: String, val note: String, val value: Double, val unit: String,
+)
 data class CategoryStatRow(val categoryId: Int, val name: String?, val color: String?, val total: Double, val count: Int)
 
 // ==================== 物品分类 ====================
@@ -166,11 +218,17 @@ interface ItemCategoryDao {
     @Query("SELECT * FROM item_categories")
     suspend fun getAll(): List<ItemCategoryEntity>
 
+    @Query("SELECT * FROM item_categories WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Int): ItemCategoryEntity?
+
     @Upsert
     suspend fun upsertAll(list: List<ItemCategoryEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(category: ItemCategoryEntity)
+
+    @Query("UPDATE item_categories SET id = :newId, pendingSync = 1 WHERE id = :oldId")
+    suspend fun rekey(oldId: Int, newId: Int)
 
     @Query("UPDATE item_categories SET isDeleted = 1, updatedAt = :ts, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: Int, ts: String)
@@ -230,6 +288,12 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE pendingSync = 1")
     suspend fun getPending(): List<ItemEntity>
 
+    @Query("UPDATE items SET categoryId = :newId WHERE categoryId = :oldId AND (:oldId <= 0 OR pendingSync = 1 OR id = 0)")
+    suspend fun remapCategory(oldId: Int, newId: Int)
+
+    @Query("UPDATE items SET pendingSync = 1 WHERE id = 0 AND pendingSync = 0")
+    suspend fun recoverUnsent()
+
     @Query("UPDATE items SET pendingSync = 0 WHERE pendingSync = 1")
     suspend fun clearPending()
 
@@ -241,6 +305,12 @@ interface ItemDao {
 // ==================== 盘点记录 ====================
 @Dao
 interface ItemCheckDao {
+    @Query("SELECT * FROM item_checks WHERE syncId = :syncId")
+    suspend fun getBySyncId(syncId: String): ItemCheckEntity?
+
+    @Query("UPDATE item_checks SET itemId = :serverId WHERE itemId = :temporaryId")
+    suspend fun resolveParent(temporaryId: Int, serverId: Int)
+
     @Query("SELECT * FROM item_checks WHERE itemId = :itemId ORDER BY date DESC, localId DESC LIMIT 50")
     suspend fun getByItem(itemId: Int): List<ItemCheckEntity>
 
@@ -249,6 +319,9 @@ interface ItemCheckDao {
 
     @Query("SELECT * FROM item_checks WHERE pendingSync = 1")
     suspend fun getPending(): List<ItemCheckEntity>
+
+    @Query("UPDATE item_checks SET pendingSync = 1 WHERE itemId < 0 AND pendingSync = 0")
+    suspend fun recoverUnsent()
 
     @Query("UPDATE item_checks SET pendingSync = 0 WHERE pendingSync = 1")
     suspend fun clearPending()

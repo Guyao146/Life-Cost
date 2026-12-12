@@ -1,6 +1,18 @@
 # Node
 node_modules/
 backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.apk
+android/.kotlin/
+.zcode/
 
 # Android 构建产物
 android/.gradle/

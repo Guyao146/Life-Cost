@@ -1,5 +1,8 @@
 package com.lifecost.app.capture
 
+import java.security.MessageDigest
+import java.util.Base64
+
 /**
  * 支付通知解析：从通知文本提取金额与收支方向。
  * 仅做保守解析——拿不准就不返回，绝不猜错（宁漏记不错记）。
@@ -11,7 +14,13 @@ object PaymentParser {
         val amount: Double,
         val type: String, // "expense" | "income"
         val description: String,
-    )
+    ) {
+        fun syncId(owner: Long, source: String, eventKey: String, timestamp: Long): String {
+            val identity = "$owner|$source|$eventKey|$timestamp|$amount|$type"
+            val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+            return "capture-" + Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
+        }
+    }
 
     /** 单个支付 App 的解析规则 */
     data class SourceRule(
@@ -33,8 +42,8 @@ object PaymentParser {
         // 支付宝
         "com.eg.android.AlipayGphone" to SourceRule(
             contextWords = listOf("支付宝", "付款成功", "支付成功", "收款", "账单"),
-            incomeWords = listOf("收款", "入账", "到账", "已收钱", "转账给你", "退回", "退款", "花呗还款"),
-            expenseWords = listOf("支付", "付款", "消费", "扣款"),
+            incomeWords = listOf("收款", "入账", "到账", "已收钱", "转账给你", "退回", "退款"),
+            expenseWords = listOf("支付", "付款", "消费", "扣款", "花呗还款成功"),
         ),
         // 云闪付（银联）
         "com.unionpay" to SourceRule(
@@ -104,7 +113,7 @@ object PaymentParser {
     }
 
     // 金额：￥ ¥ RMB 前缀或 xx.xx元 / xx元 结尾
-    private val AMOUNT = Regex("""[￥¥]\s*([0-9]+(?:\.[0-9]{1,2})?)|([0-9]+(?:\.[0-9]{1,2})?)\s*元""")
+    private val AMOUNT = Regex("""(?:[￥¥]\s*|(?<![\d.,])(?=[\d,.]+\s*元))(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?![\d.,])\s*元?""")
 
     /**
      * 按来源包名解析。
@@ -119,21 +128,24 @@ object PaymentParser {
         if (full.length < 4) return null
 
         // 营销/验证码等排除词优先
-        if (rule.excludeWords.any { full.contains(it) }) return null
+        if (rule.excludeWords.any { full.contains(it) } ||
+            listOf("验证码", "动态码", "待支付", "待付款", "失败", "取消", "优惠券", "支付提醒", "预计到账",
+                "待确认", "待收款", "收款请求", "申请退款", "退款申请", "退款中", "处理中", "未支付", "未付款",
+                "待入账", "尚未到账", "正在支付", "免密支付已开通", "预授权").any { it in full }) return null
 
         // 必须命中支付场景上下文
         if (!rule.contextWords.any { full.contains(it) }) return null
 
-        // 金额：取第一个匹配（通知正文第一个金额通常是交易额）
-        val m = AMOUNT.find(full) ?: return null
-        val amountStr = m.groupValues[1].ifEmpty { m.groupValues[2] }
+        val m = AMOUNT.findAll(full).singleOrNull() ?: return null
+        val amountStr = m.groupValues[1].replace(",", "") + "." + m.groupValues[2].ifEmpty { "0" }
         val amount = amountStr.toDoubleOrNull() ?: return null
         if (amount <= 0.0 || amount > 1_000_000.0) return null
 
         // 方向：先看收入词，再看支出词；两者都不含 → 跳过
+        val action = full.replace("微信支付", "").replace("支付宝", "")
         val type = when {
-            rule.incomeWords.any { full.contains(it) } -> "income"
-            rule.expenseWords.any { full.contains(it) } -> "expense"
+            rule.incomeWords.any { action.contains(it) } -> "income"
+            rule.expenseWords.any { action.contains(it) } -> "expense"
             else -> return null
         }
 

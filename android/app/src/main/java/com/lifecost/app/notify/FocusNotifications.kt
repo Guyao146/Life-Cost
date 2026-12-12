@@ -75,9 +75,11 @@ object FocusNotifications {
 
     /** 发送每日记账提醒（无通知权限时静默跳过） */
     fun postReminder(context: Context) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         ensureChannel(context)
 
         val intent = Intent(context, MainActivity::class.java).apply {
