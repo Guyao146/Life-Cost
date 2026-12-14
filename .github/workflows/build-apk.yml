@@ -7,7 +7,12 @@ on:
       - 'android/**'
       - 'backend/**'
       - '.github/workflows/build-apk.yml'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      require_release:
+        description: '必须构建签名正式包（release），缺少签名配置时失败'
+        type: boolean
+        default: false
   pull_request:
     paths: ['android/**', 'backend/**', '.github/workflows/build-apk.yml']
 
@@ -49,9 +54,11 @@ jobs:
           if-no-files-found: warn
 
       - name: Build APK
+        id: apk
         if: github.event_name != 'pull_request'
         working-directory: android
         env:
+          REQUIRE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.require_release }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -64,19 +71,43 @@ jobs:
             unset KEYSTORE_BASE64
             ./gradlew assembleRelease --no-daemon
             BUILD_TYPE=release
+            DESCRIPTION='签名正式包，可用于同签名正式版升级'
+          elif [[ "$REQUIRE_RELEASE" == 'true' ]]; then
+            ERROR='已要求构建 release，但缺少 KEYSTORE_BASE64 或 KEYSTORE_PASSWORD，已停止构建，不会回退到 debug。'
+            echo "::error::$ERROR"
+            echo "$ERROR" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           else
             echo "::warning::缺少 KEYSTORE_BASE64 或 KEYSTORE_PASSWORD，仅生成独立调试包"
+            unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD
             ./gradlew assembleDebug --no-daemon
             BUILD_TYPE=debug
+            DESCRIPTION='独立调试包，仅供测试，不能覆盖升级正式版'
           fi
           VERSION=$(grep -oP 'appVersionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           CODE=$(grep -oP 'appVersionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
-          cp "app/build/outputs/apk/$BUILD_TYPE/app-$BUILD_TYPE.apk" "LifeCost-v${VERSION}-${CODE}-${BUILD_TYPE}.apk"
+          APK_FILE="LifeCost-v${VERSION}-${CODE}-${BUILD_TYPE}.apk"
+          cp "app/build/outputs/apk/$BUILD_TYPE/app-$BUILD_TYPE.apk" "$APK_FILE"
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK_FILE"
+          "$BUILD_TOOLS/aapt" dump badging "$APK_FILE" > apk-info.txt
+          grep -E '^(package:|application-label:|sdkVersion:)' apk-info.txt
+          SHA256=$(sha256sum "$APK_FILE")
+          printf '%s\n' "$SHA256"
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+          echo "apk_file=$APK_FILE" >> "$GITHUB_OUTPUT"
+          {
+            printf '### LifeCost APK (%s)\n\n%s\n\n' "$BUILD_TYPE" "$DESCRIPTION"
+            printf -- '- Artifact `LifeCost-APK-%s`\n' "$BUILD_TYPE"
+            printf -- '- APK `%s`\n' "$APK_FILE"
+            printf -- '- SHA-256 `%s`\n' "${SHA256%% *}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: LifeCost-APK
-          path: android/LifeCost-*.apk
+          name: LifeCost-APK-${{ steps.apk.outputs.build_type }}
+          path: android/${{ steps.apk.outputs.apk_file }}
+          if-no-files-found: error
           retention-days: 90

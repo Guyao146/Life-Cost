@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.room.withTransaction
 import com.lifecost.app.data.AppDatabase
 import com.lifecost.app.data.Repository
 import com.lifecost.app.data.TokenStore
@@ -19,7 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * 自动记账：监听微信/支付宝的支付通知，解析金额后离线入账并自动上传。
+ * 自动记账：监听选定来源的支付通知，解析金额后离线入账并自动上传。
  * 需要"通知使用权"系统授权；未登录 / 开关关闭 / 解析不出金额时全部静默跳过。
  */
 class AutoCaptureService : NotificationListenerService() {
@@ -73,29 +74,28 @@ class AutoCaptureService : NotificationListenerService() {
         val db = AppDatabase.get(ctx, tokenStore.databaseName(owner))
         val repo = Repository(ApiFactory.service, db, tokenStore, owner) { SyncRetryWorker.schedule(ctx, it) }
 
-        val accountType = when (source) {
-            "com.tencent.mm" -> "wechat"
-            "com.eg.android.AlipayGphone" -> "alipay"
-            else -> "card"
+        // 选择账户和写入账单使用同一个快照，避免同步期间临时 ID 被替换。
+        val inserted = db.withTransaction {
+            if (tokenStore.userId != owner || !CapturePrefs.ready(ctx, owner) ||
+                !CapturePrefs.isSourceEnabled(source, ctx, owner)) return@withTransaction false
+            val group = CapturePrefs.GROUPS.first { source in it.packages }
+            val bound = CapturePrefs.boundAccount(ctx, owner, group.id)
+            val account = CapturePrefs.resolveAccount(group.id, bound, db.accountDao().getAll())
+                ?: return@withTransaction false
+            val categories = db.categoryDao().getAll().filter { it.isDeleted == 0 && it.type == payment.type }
+            val defName = if (payment.type == "income") "其他收入" else "其他支出"
+            val category = categories.firstOrNull { it.name == defName } ?: categories.firstOrNull()
+                ?: return@withTransaction false
+            repo.addTransaction(
+                accountId = account.id,
+                categoryId = category.id,
+                type = payment.type,
+                amount = payment.amount,
+                description = "自动 · ${payment.description}",
+                date = date,
+                syncId = id,
+            )
         }
-        val accounts = db.accountDao().getAll().filter { it.isDeleted == 0 }
-        val account = accounts.firstOrNull { it.type == accountType } ?: accounts.firstOrNull() ?: return
-        val categories = db.categoryDao().getAll().filter { it.isDeleted == 0 }
-        val defName = if (payment.type == "income") "其他收入" else "其他支出"
-        val category = categories.firstOrNull { it.type == payment.type && it.name == defName }
-            ?: categories.firstOrNull { it.type == payment.type }
-            ?: return
-
-        if (tokenStore.userId != owner || !CapturePrefs.masterEnabled(ctx, owner)) return
-        val inserted = repo.addTransaction(
-            accountId = account.id,
-            categoryId = category.id,
-            type = payment.type,
-            amount = payment.amount,
-            description = "自动 · ${payment.description}",
-            date = date,
-            syncId = id,
-        )
         if (inserted) repo.incrementalSync()
     }
 

@@ -951,7 +951,7 @@
       <!-- ============ 库存页 ============ -->
       <template x-if="tab === 'inv'">
         <div class="fade-up">
-          <div class="msg err" :class="!invMsg && 'hidden'" x-text="invMsg"></div>
+          <div class="msg err" role="alert" x-show="invError" x-text="invError"></div>
 
           <!-- 提醒区 -->
           <div class="card" :class="!(invSummary.expired.length || invSummary.expiring.length || invSummary.lowStock.length) && 'hidden'">
@@ -996,10 +996,10 @@
           <!-- 物品列表 -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-              <div class="title" style="margin-bottom:0;" x-text="'物品清单 · 共 ' + invItems.length + ' 种'"></div>
+              <div class="title" style="margin-bottom:0;" x-text="invLoading || invError ? '物品清单' : '物品清单 · 共 ' + invItems.length + ' 种'"></div>
               <button class="btn-grad" style="padding:8px 16px;font-size:14px" @click="startAddItem()">＋ 添加物品</button>
             </div>
-            <div class="empty" :class="invItems.length > 0 && 'hidden'">
+            <div class="empty" :class="(invItems.length > 0 || invError) && 'hidden'">
               <div class="empty-emoji">📦</div>
               <span x-text="invLoading ? '正在查询…' : (invQuery || invCategory || invAlert ? '没有符合筛选条件的物品' : '还没有物品，点右上角添加')"></span>
             </div>
@@ -1139,8 +1139,8 @@
 
       <!-- ============ 添加/编辑物品弹窗 ============ -->
       <template x-if="showItemForm">
-        <div class="modal-mask" @click.self="cancelEditItem()" @keydown.escape.window="cancelEditItem()">
-          <div class="card modal-box">
+        <div class="modal-mask" @click.self="if (!saving) cancelEditItem()" @keydown.escape.window="if (!saving) cancelEditItem()">
+          <div class="card modal-box" :inert="saving ? '' : null">
             <div class="title" x-text="editingItemId ? '编辑物品' : '添加物品'"></div>
             <div class="row">
               <div class="field" style="flex:2; min-width:140px;">
@@ -1187,7 +1187,7 @@
             </div>
             <div class="msg err" :class="!invMsg && 'hidden'" x-text="invMsg"></div>
             <div style="display:flex; gap:10px; margin-top:8px">
-              <button class="ghost" @click="cancelEditItem()" x-text="editingItemId ? '取消编辑' : '取消'"></button>
+              <button class="ghost" :disabled="saving" @click="cancelEditItem()" x-text="editingItemId ? '取消编辑' : '取消'"></button>
               <button style="flex:1" @click="addItem()" :disabled="saving || itemForm.name.length === 0"
                 x-text="editingItemId ? '保存修改' : '添加到库存'"></button>
             </div>
@@ -1197,8 +1197,8 @@
 
       <!-- ============ 记一笔弹窗 ============ -->
       <template x-if="showTxForm">
-        <div class="modal-mask" @click.self="showTxForm = false" @keydown.escape.window="showTxForm = false">
-          <div class="card modal-box">
+        <div class="modal-mask" @click.self="if (!saving) showTxForm = false" @keydown.escape.window="if (!saving) showTxForm = false">
+          <div class="card modal-box" :inert="saving ? '' : null">
             <div class="title">记一笔</div>
             <div class="type-tabs">
               <button :class="form.type === 'expense' && 'active-expense'" @click="setType('expense')">支出</button>
@@ -1233,7 +1233,7 @@
             </div>
             <div class="msg err" :class="!formMsg && 'hidden'" x-text="formMsg"></div>
             <div style="display:flex; gap:10px; margin-top:8px">
-              <button class="ghost" @click="showTxForm = false">取消</button>
+              <button class="ghost" :disabled="saving" @click="showTxForm = false">取消</button>
               <button style="flex:1" @click="addTransaction()" :disabled="saving" x-text="saving ? '保存中…' : '保存'"></button>
             </div>
           </div>
@@ -1243,7 +1243,7 @@
       <!-- ============ 盘点弹窗 ============ -->
       <template x-if="checkSheet">
         <div class="modal-mask" @click.self="if (!saving) checkSheet = null" @keydown.escape.window="if (!saving) checkSheet = null">
-          <div class="card modal-box">
+          <div class="card modal-box" :inert="saving ? '' : null">
             <div class="title" x-text="'盘点：' + checkSheet.name"></div>
             <div class="muted" x-text="'当前库存：' + checkSheet.quantity + checkSheet.unit + '（' + (checkSheet.location || '未填写位置') + '）'"></div>
             <div class="controls" style="grid-template-columns: 1fr 1.5fr; margin-top:14px">
@@ -1283,7 +1283,7 @@
       <!-- ============ 编辑交易弹窗 ============ -->
       <template x-if="editTx">
         <div class="modal-mask" @click.self="if (!saving) editTx = null" @keydown.escape.window="if (!saving) editTx = null">
-          <div class="card modal-box">
+          <div class="card modal-box" :inert="saving ? '' : null">
             <div class="title">编辑记录</div>
             <div class="type-tabs" style="margin-bottom:12px;">
               <button :class="editTxForm.type === 'expense' && 'active-expense'" @click="switchEditTxType('expense')">支出</button>
@@ -1317,7 +1317,7 @@
               <input type="text" x-model="editTxForm.description">
             </div>
             <div style="display:flex; gap:8px; margin-top:8px">
-              <button class="ghost" @click="editTx = null">取消</button>
+              <button class="ghost" :disabled="saving" @click="editTx = null">取消</button>
               <button style="flex:1" :disabled="saving" @click="saveEditTx()">保存修改</button>
             </div>
           </div>
@@ -1326,6 +1326,6 @@
     </div>
   </template>
 </div>
-<script src="app.js?v=20261212-2"></script>
+<script src="app.js?v=20261214-1"></script>
 </body>
 </html>

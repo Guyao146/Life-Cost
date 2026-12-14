@@ -105,6 +105,21 @@ class LedgerRepositoryTest {
     }
 
     @Test
+    fun offlineCheckHistoryIsSortedBeforeTakingFifty() = runBlocking {
+        for (minute in 50 downTo 0) {
+            db.itemCheckDao().insert(ItemCheckEntity(
+                syncId = "check-$minute", itemId = 7, date = "2026-10-10", quantity = minute.toDouble(),
+                createdAt = "2026-10-10T02:${minute.toString().padStart(2, '0')}:00.000Z",
+            ))
+        }
+        db.itemCheckDao().insert(ItemCheckEntity(
+            syncId = "earlier-day", itemId = 7, date = "2026-10-09", quantity = 8.0,
+            createdAt = "2026-10-11T00:00:00.000Z",
+        ))
+        assertEquals((50 downTo 1).map { "check-$it" }, repo.itemCheckHistory(7).map { it.syncId })
+    }
+
+    @Test
     fun networkRetryNeedsPendingDataAndSameOwner() = runBlocking {
         assertTrue((repo.incrementalSync() as SyncEngine.SyncResult.Failure).retryable)
         assertTrue(retry.isEmpty())
@@ -148,6 +163,27 @@ class LedgerRepositoryTest {
         assertFalse(CapturePrefs.masterEnabled(context, 2))
         assertTrue("bank" in CapturePrefs.enabledGroups(context, 1))
         assertFalse("bank" in CapturePrefs.enabledGroups(context, 2))
+    }
+
+    @Test
+    fun captureBindingFollowsRemappedAccountAndNeverFallsBackAfterDeletion() = runBlocking {
+        repo.addAccount("微信", "wechat", 0.0)
+        repo.addAccount("旅行卡", "card", 0.0)
+        val dao = db.accountDao()
+        val card = dao.getAll().single { it.type == "card" }
+        CapturePrefs.bindAccount(context, 1, "wechat", card.syncId)
+        assertNull(CapturePrefs.boundAccount(context, 2, "wechat"))
+        assertNull(CapturePrefs.boundAccount(context, 1, "bank"))
+        suspend fun resolve() = CapturePrefs.resolveAccount(
+            "wechat", CapturePrefs.boundAccount(context, 1, "wechat"), dao.getAll(),
+        )
+        assertEquals(card.id, resolve()?.id)
+        dao.rekey(card.id, 101)
+        assertEquals(101, resolve()?.id)
+        dao.softDelete(101, "2026-12-14T01:02:03.000Z")
+        assertNull(resolve())
+        CapturePrefs.bindAccount(context, 1, "wechat", null)
+        assertEquals("wechat", resolve()?.type)
     }
 
     @Test

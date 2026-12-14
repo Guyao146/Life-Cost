@@ -54,6 +54,9 @@ function app() {
   let trashVersion = 0;
   let transactionId;
   let itemId;
+  // 旧服务端只按同步标识返回 duplicated，未核对内容。记录本次表单是否提交过不同版本。
+  let submission;
+  const synced = () => '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   const cancelSession = session => fetch('/api/auth/qr/cancel', {
     method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(session),
@@ -125,6 +128,7 @@ function app() {
     itemVersion: '',
     invItems: [],
     invSummary: { total: 0, expired: [], expiring: [], lowStock: [] },
+    invError: '',
     invMsg: '',
     checkSheet: null,        // 当前盘点的物品对象
     checkQty: '',           // 盘点输入数量
@@ -462,6 +466,17 @@ function app() {
       }
     },
 
+    async createRecord(path, payload) {
+      const body = JSON.stringify(payload);
+      if (submission?.id !== payload.sync_id) submission = { id: payload.sync_id, body };
+      if (submission.body !== body) submission.changed = true;
+      const result = await this.api(path, { method: 'POST', body });
+      if (result?.duplicated && !result.verified && submission.changed) {
+        throw new Error('上次提交已保存，无法确认本次修改。请刷新核对原记录。');
+      }
+      submission = null;
+    },
+
     async fullSync() {
       this.syncing = true;
       try {
@@ -477,13 +492,12 @@ function app() {
         this.setType(this.form.type);
         await this.loadTransactions();
         if (this.tab === 'stats') await this.loadStats();
-        if (this.tab === 'inv') await this.loadInventory();
+        if (this.tab === 'inv' && await this.loadInventory() === undefined) return;
         if (this.tab === 'settings') await this.loadTrash();
-        if (this.listError || (this.tab === 'stats' && this.statsError) || (this.tab === 'inv' && this.invMsg)) {
-          this.syncLabel = '同步失败';
-          return;
-        }
-        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        if (this.loadingList || (this.tab === 'stats' && this.statsLoading) || (this.tab === 'settings' && this.trashLoading)) return;
+        const failed = this.listError || (this.tab === 'stats' && this.statsError) ||
+          (this.tab === 'inv' && this.invError) || (this.tab === 'settings' && this.trashError);
+        this.syncLabel = failed ? '同步失败' : synced();
       } catch (e) {
         this.syncLabel = '同步失败';
         if (!this.token) return;
@@ -533,6 +547,7 @@ function app() {
     },
 
     openTransaction(original = null) {
+      if (this.saving) return;
       const source = original || this.form;
       this.form = {
         type: source.type, category_id: source.category_id,
@@ -550,19 +565,16 @@ function app() {
       if (!this.form.amount || this.form.amount <= 0) { this.formMsg = '请输入正确的金额'; return; }
       if (!this.form.category_id) { this.formMsg = '请选择分类'; return; }
       this.saving = true;
-      transactionId ??= crypto.randomUUID();
       try {
-        await this.api('/api/transactions', {
-          method: 'POST',
-          body: JSON.stringify({
-            sync_id: transactionId,
-            account_id: this.form.account_id,
-            category_id: this.form.category_id,
-            type: this.form.type,
-            amount: this.form.amount,
-            description: this.form.description.trim(),
-            date: this.form.date,
-          }),
+        transactionId ??= crypto.randomUUID();
+        await this.createRecord('/api/transactions', {
+          sync_id: transactionId,
+          account_id: this.form.account_id,
+          category_id: this.form.category_id,
+          type: this.form.type,
+          amount: this.form.amount,
+          description: this.form.description.trim(),
+          date: this.form.date,
         });
         transactionId = null;
         this.form.amount = null;
@@ -592,6 +604,7 @@ function app() {
 
     // ---- 编辑交易（弹窗复用记账表单的字段布局）----
     startEditTx(t) {
+      if (this.saving) return;
       this.editTx = t;
       this.editTxForm = {
         type: t.type,
@@ -691,10 +704,12 @@ function app() {
     },
 
     // ==================== 库存 ====================
-    async loadInventory() {
+    async loadInventory(afterSave = false) {
       const version = ++inventoryVersion;
       this.invLoading = true;
-      this.invMsg = '';
+      this.invError = '';
+      this.invItems = [];
+      this.invSummary = { total: 0, expired: [], expiring: [], lowStock: [] };
       const params = new URLSearchParams();
       if (this.invCategory) params.set('category_id', this.invCategory);
       if (this.invQuery.trim()) params.set('q', this.invQuery.trim());
@@ -707,8 +722,13 @@ function app() {
         if (version !== inventoryVersion) return;
         this.invSummary = summary;
         this.invItems = items;
+        if (afterSave) this.syncLabel = synced();
+        return true;
       } catch (e) {
-        if (version === inventoryVersion) this.invMsg = e.message;
+        if (version !== inventoryVersion) return;
+        this.invError = (afterSave ? '已保存，刷新库存失败，请勿重复提交。' : '') + e.message;
+        this.syncLabel = '同步失败';
+        return false;
       } finally {
         if (version === inventoryVersion) this.invLoading = false;
       }
@@ -740,20 +760,11 @@ function app() {
             method: 'PUT',
             body: JSON.stringify({ ...payload, expected_updated_at: this.itemVersion }),
           });
-          this.cancelEditItem();
         } else {
-          await this.api('/api/items', {
-            method: 'POST',
-            body: JSON.stringify({
-              sync_id: itemId,
-              ...payload,
-            }),
-          });
-          this.itemForm = { name: '', quantity: 1, unit: '个', location: '', expire_date: '', threshold: 0, note: '' };
-          this.showItemForm = false;
+          await this.createRecord('/api/items', { sync_id: itemId, ...payload });
         }
-        await this.loadInventory();
-        this.syncLabel = this.invMsg ? '同步失败' : '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        this.cancelEditItem();
+        await this.loadInventory(true);
       } catch (e) {
         this.invMsg = e.message;
       } finally {
@@ -763,6 +774,7 @@ function app() {
 
     // ---- 编辑物品（复用添加物品弹窗表单）----
     startAddItem() {
+      if (this.saving) return;
       this.cancelEditItem();     // 清空表单
       itemId = crypto.randomUUID();
       this.invMsg = '';
@@ -770,6 +782,7 @@ function app() {
     },
 
     startEditItem(it) {
+      if (this.saving) return;
       this.editingItemId = it.id;
       this.itemVersion = it.updated_at;
       this.itemFormCat = it.category_id;
@@ -794,6 +807,7 @@ function app() {
     },
 
     async openCheck(item) {
+      if (this.saving) return;
       this.invMsg = '';
       this.historyLoading = true;
       this.history = [];
@@ -820,19 +834,15 @@ function app() {
       if (!this.checkDate) { this.invMsg = '请选择盘点日期'; return; }
       this.saving = true;
       try {
-        await this.api('/api/items/' + item.id + '/check', {
-          method: 'POST',
-          body: JSON.stringify({
-            sync_id: item.checkId,
-            expected_updated_at: item.updated_at,
-            quantity: Number(quantity) || 0,
-            date: this.checkDate,
-            note: this.checkNote.trim(),
-          }),
+        await this.createRecord('/api/items/' + item.id + '/check', {
+          sync_id: item.checkId,
+          expected_updated_at: item.updated_at,
+          quantity,
+          date: this.checkDate,
+          note: this.checkNote.trim(),
         });
         this.checkSheet = null;
-        await this.loadInventory();
-        this.syncLabel = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        await this.loadInventory(true);
       } catch (e) {
         this.invMsg = e.message;
       } finally {

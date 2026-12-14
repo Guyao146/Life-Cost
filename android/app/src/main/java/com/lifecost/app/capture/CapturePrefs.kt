@@ -3,9 +3,10 @@ package com.lifecost.app.capture
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.lifecost.app.data.AccountEntity
 
 /**
- * 自动记账配置：总开关 + 来源分组开关 + 去重记录。
+ * 自动记账配置：总开关、来源分组和按账号隔离的入账账户。
  * 来源按"组"管理（京东系、手机银行都是多个包名一组），新增 App 只需改 GROUPS。
  */
 object CapturePrefs {
@@ -62,6 +63,26 @@ object CapturePrefs {
         val current = enabledGroups(context, owner).toMutableSet()
         if (enabled) current.add(groupId) else current.remove(groupId)
         prefs(context, owner).edit { putStringSet(KEY_GROUPS, current) }
+    }
+
+    fun boundAccount(context: Context, owner: Long, groupId: String): String? =
+        prefs(context, owner).getString("account_$groupId", null)
+
+    fun bindAccount(context: Context, owner: Long, groupId: String, syncId: String?) {
+        require(owner > 0 && GROUPS.any { it.id == groupId })
+        require(syncId == null || syncId.isNotBlank())
+        prefs(context, owner).edit { putString("account_$groupId", syncId) }
+    }
+
+    /** 明确绑定的账户失效时暂停这一来源，不把钱记到另一个账户。 */
+    fun resolveAccount(groupId: String, bound: String?, accounts: List<AccountEntity>): AccountEntity? {
+        val active = accounts.filter { it.isDeleted == 0 }
+        if (bound != null) return active.singleOrNull { it.syncId == bound }
+        val preferred = when (groupId) {
+            "wechat", "alipay" -> groupId
+            else -> "card"
+        }
+        return active.firstOrNull { it.type == preferred } ?: active.firstOrNull()
     }
 
     /** 该通知来源（包名）是否启用采集 */

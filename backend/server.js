@@ -56,9 +56,13 @@ const validQuantity = value => Number.isFinite(value) && value >= 0;
 const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 const dayInShanghai = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
-function duplicate(reply, row, key = 'id') {
+// 丢回执后只有内容一致的重试才算成功，不能把用户新输入的内容静默丢掉。
+function duplicate(reply, row, expected, key = 'id') {
   if (!row) return reply.code(409).send({ code: 409, msg: '同步标识冲突' });
-  return ok({ [key]: row.id, duplicated: true });
+  if (row.is_deleted || Object.entries(expected).some(([field, value]) => row[field] !== value)) {
+    return reply.code(409).send({ code: 409, msg: '上次提交的记录已保存，但与本次内容不同。本次修改未保存，请刷新核对原记录。' });
+  }
+  return ok({ [key]: row.id, duplicated: true, verified: true });
 }
 
 // ==================== 认证 ====================
@@ -193,7 +197,8 @@ fastify.post('/api/transactions', { preHandler: [fastify.authenticate] }, async 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sync_id) DO NOTHING
   `).run(req.userId, sync_id, account_id, category_id, type, amount, description, date, ts, ts);
   if (res.changes) return ok({ id: Number(res.lastInsertRowid) });
-  return duplicate(reply, db.prepare('SELECT id FROM transactions WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId));
+  const row = db.prepare('SELECT * FROM transactions WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId);
+  return duplicate(reply, row, { account_id, category_id, type, amount, description, date });
 });
 
 fastify.put('/api/transactions/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
@@ -267,7 +272,7 @@ fastify.post('/api/sync', { preHandler: [fastify.authenticate] }, async (req) =>
     WHERE t.user_id = ? AND t.is_deleted = 0 ORDER BY t.date DESC, t.id DESC`).all(req.userId);
   const itemCategories = db.prepare('SELECT * FROM item_categories WHERE user_id = ? AND is_deleted = 0 ORDER BY id').all(req.userId);
   const items = db.prepare('SELECT * FROM items WHERE user_id = ? AND is_deleted = 0').all(req.userId);
-  const itemChecks = db.prepare('SELECT * FROM item_checks WHERE user_id = ? ORDER BY date DESC, id DESC').all(req.userId);
+  const itemChecks = db.prepare('SELECT * FROM item_checks WHERE user_id = ? ORDER BY date DESC, created_at DESC, sync_id DESC').all(req.userId);
   return ok({ server_time: nowISO(), accounts, categories, transactions, itemCategories, items, itemChecks });
 });
 
@@ -509,7 +514,11 @@ fastify.post('/api/items', { preHandler: [fastify.authenticate] }, async (req, r
   `).run(req.userId, sync_id, category_id, name.trim(), quantity, unit, location,
     expire_date || null, threshold ?? 0, note || '', ts, ts);
   if (res.changes) return ok({ id: Number(res.lastInsertRowid) });
-  return duplicate(reply, db.prepare('SELECT id FROM items WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId));
+  const row = db.prepare('SELECT * FROM items WHERE sync_id = ? AND user_id = ?').get(sync_id, req.userId);
+  return duplicate(reply, row, {
+    category_id, name: name.trim(), quantity, unit, location,
+    expire_date: expire_date || null, threshold: threshold ?? 0, note: note || '',
+  });
 });
 
 fastify.put('/api/items/:id', { preHandler: [fastify.authenticate] }, async (req, reply) => {
@@ -549,9 +558,9 @@ fastify.post('/api/items/:id/check', { preHandler: [fastify.authenticate] }, asy
     `).run(req.userId, syncId, row.id, date, quantity, note, ts);
     if (!res.changes) {
       db.exec('ROLLBACK');
-      const check = db.prepare('SELECT id FROM item_checks WHERE sync_id = ? AND user_id = ? AND item_id = ?')
+      const check = db.prepare('SELECT * FROM item_checks WHERE sync_id = ? AND user_id = ? AND item_id = ?')
         .get(syncId, req.userId, row.id);
-      return duplicate(reply, check, 'checkId');
+      return duplicate(reply, check, { quantity, date, note }, 'checkId');
     }
     if (!checkVersion(req, reply, row)) {
       db.exec('ROLLBACK');
@@ -568,7 +577,7 @@ fastify.post('/api/items/:id/check', { preHandler: [fastify.authenticate] }, asy
 });
 
 fastify.get('/api/items/:id/checks', { preHandler: [fastify.authenticate] }, async (req) => {
-  const rows = db.prepare('SELECT * FROM item_checks WHERE item_id = ? AND user_id = ? ORDER BY date DESC, id DESC LIMIT 50')
+  const rows = db.prepare('SELECT * FROM item_checks WHERE item_id = ? AND user_id = ? ORDER BY date DESC, created_at DESC, sync_id DESC LIMIT 50')
     .all(req.params.id, req.userId);
   return ok(rows);
 });

@@ -311,7 +311,7 @@ interface ItemCheckDao {
     @Query("UPDATE item_checks SET itemId = :serverId WHERE itemId = :temporaryId")
     suspend fun resolveParent(temporaryId: Int, serverId: Int)
 
-    @Query("SELECT * FROM item_checks WHERE itemId = :itemId ORDER BY date DESC, localId DESC LIMIT 50")
+    @Query("SELECT * FROM item_checks WHERE itemId = :itemId ORDER BY date DESC, createdAt DESC, syncId DESC LIMIT 50")
     suspend fun getByItem(itemId: Int): List<ItemCheckEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

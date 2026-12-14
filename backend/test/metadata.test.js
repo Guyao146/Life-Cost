@@ -202,6 +202,157 @@ test('同名冲突后本地只改名即可补传，原账户和分类仍独立',
   assert.equal(ledger.items[0].category_id, ledger.itemCategories.find(row => row.sync_id === 'rename-stock').id);
 });
 
+const metadataKinds = ['accounts', 'categories', 'itemCategories'];
+const editedAt = '2024-03-01T00:00:00.000Z';
+const later = '2024-03-02T00:00:00.000Z';
+
+function renamed(batch, name, updated_at) {
+  const retry = structuredClone(batch);
+  for (const kind of metadataKinds) Object.assign(retry[kind][0], { name, updated_at });
+  return retry;
+}
+
+async function assertBlocked(token, batch) {
+  const result = await post('sync/push', token, batch);
+  assert.equal(result.accepted, 0);
+  assert.deepEqual(result.mappings, []);
+  assert.deepEqual(result.receipts, { transactions: [], items: [], itemChecks: [] });
+  assert.deepEqual(result.errors.map(error => error.kind).sort(), Object.keys(batch).sort());
+}
+
+test('仅父记录入库后回执丢失，手机改名重试沿用原 ID 并补传交易、物品和盘点', async () => {
+  const token = await register('rename-pending');
+  const batch = offlineBatch('pending');
+  const first = await post('sync/push', token, Object.fromEntries(metadataKinds.map(kind => [kind, batch[kind]])));
+  assert.equal(first.accepted, 3);
+  const before = await post('sync/pull', token, {});
+  const retry = renamed(batch, '短途旅行', editedAt);
+  const saved = await post('sync/push', token, retry);
+  assert.deepEqual(saved.errors, []);
+  assert.equal(saved.accepted, 6);
+  assert.deepEqual(saved.mappings, first.mappings);
+  assert.deepEqual(saved.receipts, {
+    transactions: ['pending-bill'], items: ['pending-item'], itemChecks: ['pending-check'],
+  });
+  const delta = await post('sync/pull', token, { last_sync_time: before.server_time });
+  const ids = {};
+  for (const { kind, id, sync_id } of first.mappings) {
+    const previous = before[kind].find(row => row.id === id);
+    const current = delta[kind].find(row => row.sync_id === sync_id);
+    assert.equal(current.id, id);
+    assert.equal(current.created_at, old);
+    assert.equal(current.name, '短途旅行');
+    assert.ok(current.updated_at > previous.updated_at);
+    ids[kind] = id;
+  }
+  assert.equal(delta.transactions[0].account_id, ids.accounts);
+  assert.equal(delta.transactions[0].category_id, ids.categories);
+  assert.equal(delta.items[0].category_id, ids.itemCategories);
+  assert.equal(delta.itemChecks[0].item_id, delta.items[0].id);
+});
+
+test('整批回执丢失后可以连续改名，重发不重复入库，旧版本不能回滚或认领关联行', async () => {
+  const token = await register('rename-replay');
+  const batch = offlineBatch('replay');
+  const first = await post('sync/push', token, batch);
+  assert.equal(first.accepted, 6);
+  const edit = renamed(batch, '第一次改名', editedAt);
+  const latest = renamed(batch, '第二次改名', later);
+  for (const [retry, accepted] of [[edit, 3], [latest, 3], [latest, 0]]) {
+    const result = await post('sync/push', token, retry);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.mappings, first.mappings);
+    assert.deepEqual(result.receipts, first.receipts);
+    assert.equal(result.accepted, accepted);
+    assert.equal(result.conflicts, 6 - accepted);
+  }
+  await assertBlocked(token, batch);
+  await assertBlocked(token, edit);
+  await assertBlocked(token, renamed(batch, '相同版本不同内容', later));
+  const data = await post('sync', token, {});
+  for (const kind of Object.keys(batch)) {
+    const rows = data[kind].filter(row => row.sync_id === batch[kind][0].sync_id);
+    assert.equal(rows.length, 1);
+    if (metadataKinds.includes(kind)) assert.equal(rows[0].name, '第二次改名');
+  }
+  assert.equal(data.accounts.find(row => row.sync_id === 'replay-account').balance, 28.25);
+});
+
+test('改名必须匹配原身份且客户端版本前进，不能改其他属性、占用重名或跨用户认领', async () => {
+  const token = await register('rename-guards');
+  const batch = renamed(offlineBatch('guard'), '出游', editedAt);
+  const first = await post('sync/push', token, batch);
+  assert.equal(first.accepted, 6);
+  const before = await post('sync', token, {});
+  const edit = renamed(batch, '可用名字', later);
+  await assertBlocked(await register('rename-stranger'), edit);
+  for (const patch of [{ updated_at: undefined }, { updated_at: editedAt }, { updated_at: old },
+    { created_at: undefined }, { created_at: editedAt }, { id: -2 }, { id: 123456 }]) {
+    const invalid = structuredClone(edit);
+    for (const kind of metadataKinds) Object.assign(invalid[kind][0], patch);
+    await assertBlocked(token, invalid);
+  }
+  const changed = structuredClone(edit);
+  changed.accounts[0].initial_balance = 100;
+  changed.categories[0].color = '#111111';
+  changed.itemCategories[0].icon = '改';
+  await assertBlocked(token, changed);
+  const duplicate = structuredClone(edit);
+  duplicate.accounts[0].name = before.accounts[0].name;
+  duplicate.categories[0].name = before.categories.find(row => row.type === 'expense').name;
+  duplicate.itemCategories[0].name = before.itemCategories[0].name;
+  await assertBlocked(token, duplicate);
+  const after = await post('sync', token, {});
+  for (const kind of Object.keys(batch)) assert.deepEqual(after[kind], before[kind]);
+  assert.equal((await post('sync/push', token, edit)).accepted, 3);
+});
+
+test('待同步条目改回原名也记录新版，延迟到达的中间版本不能再改名', async () => {
+  const token = await register('rename-undo');
+  const batch = offlineBatch('undo');
+  const first = await post('sync/push', token, batch);
+  const undo = await post('sync/push', token, renamed(batch, '旅行', later));
+  assert.deepEqual(undo.mappings, first.mappings);
+  assert.equal(undo.conflicts, 6);
+  await assertBlocked(token, renamed(batch, '中途改名', editedAt));
+  await assertBlocked(token, batch);
+});
+
+test('已在服务器编辑的账户阻止关联交易，独立分类、物品和盘点仍能补传', async () => {
+  const token = await register('rename-partial');
+  const batch = offlineBatch('partial');
+  const first = await post('sync/push', token, { accounts: batch.accounts, itemCategories: batch.itemCategories });
+  const accountId = first.mappings.find(row => row.kind === 'accounts').id;
+  db.prepare('UPDATE accounts SET name = ? WHERE id = ?').run('服务器的名字', accountId);
+  const result = await post('sync/push', token, renamed(batch, '手机的名字', editedAt));
+  assert.deepEqual(result.errors.map(row => row.kind), ['accounts', 'transactions']);
+  assert.deepEqual(result.mappings.map(row => row.kind), ['categories', 'itemCategories']);
+  assert.deepEqual(result.receipts, { transactions: [], items: ['partial-item'], itemChecks: ['partial-check'] });
+  const data = await post('sync', token, {});
+  assert.equal(data.accounts.find(row => row.id === accountId).name, '服务器的名字');
+  assert.equal(data.transactions.length, 0);
+  assert.equal(data.items[0].category_id, first.mappings.find(row => row.kind === 'itemCategories').id);
+  assert.equal(data.itemChecks[0].item_id, data.items[0].id);
+});
+
+test('服务器后续编辑或软删除后，即使手机版本很新也不能改名和补传关联行', async () => {
+  const token = await register('rename-remote');
+  const batch = offlineBatch('remote');
+  const first = await post('sync/push', token, Object.fromEntries(metadataKinds.map(kind => [kind, batch[kind]])));
+  const ids = Object.fromEntries(first.mappings.map(({ kind, id }) => [kind, id]));
+  const response = await (await server).inject({
+    method: 'PUT', url: `/api/accounts/${ids.accounts}`, payload: { name: '网页改名' },
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  db.prepare('UPDATE categories SET name = ? WHERE id = ?').run('其他设备改名', ids.categories);
+  db.prepare('UPDATE item_categories SET is_deleted = 1 WHERE id = ?').run(ids.itemCategories);
+  const before = await post('sync/pull', token, {});
+  await assertBlocked(token, renamed(batch, '强行改名', '2099-01-01T00:00:00.000Z'));
+  const after = await post('sync/pull', token, {});
+  for (const kind of Object.keys(batch)) assert.deepEqual(after[kind], before[kind]);
+});
+
 test('新版本编辑可在首次回执丢失后重传，错 ID、错创建时间和无版本重试均不覆盖', async () => {
   const token = await register('versions');
   const batch = offlineBatch('versions');

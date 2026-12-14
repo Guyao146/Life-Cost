@@ -121,6 +121,66 @@ test('不同账号的同步记录和关联对象互相隔离，单条失败不�
   }
 });
 
+test('新增账单丢回执：原样重试不重复，改金额或备注必须提示冲突', async () => {
+  const { token, tx } = await register('retry-bill');
+  const payload = { ...tx, sync_id: 'retry-bill', amount: 12 };
+  const saved = await request('transactions', token, payload);
+  assert.deepEqual(await request('transactions', token, payload), { ...saved, duplicated: true, verified: true });
+  await request('transactions', token, { ...payload, amount: 18 }, 409);
+  await request('transactions', token, { ...payload, description: '午饭' }, 409);
+  const page = await request('transactions', token);
+  assert.equal(page.total, 1);
+  assert.equal(page.summary.expense, 12);
+});
+
+test('新增物品丢回执：仅内容相同才算重试，后续盘点不能被覆盖', async () => {
+  const { token, category } = await register('retry-item');
+  const item = { sync_id: 'retry-item', name: ' 牛奶 ', category_id: category, quantity: 5 };
+  const saved = await request('items', token, item);
+  assert.deepEqual(await request('items', token, { ...item, name: '牛奶', threshold: 0, unit: '个' }),
+    { ...saved, duplicated: true, verified: true });
+  await request('items', token, { ...item, quantity: 7 }, 409);
+  await request('items', token, { ...item, location: '冰箱' }, 409);
+  await request(`items/${saved.id}/check`, token, { quantity: 3 });
+  await request('items', token, item, 409);
+  assert.deepEqual((await request('items', token)).map(row => row.quantity), [3]);
+});
+
+test('盘点丢回执：重试核对数量、日期和备注，冲突不改库存和历史', async () => {
+  const { token, category } = await register('retry-check');
+  const { id } = await request('items', token, { name: '茶叶', category_id: category, quantity: 5 });
+  const [item] = await request('items', token);
+  const path = `items/${id}/check`;
+  const payload = { sync_id: 'retry-check', expected_updated_at: item.updated_at, date: '2026-10-10', quantity: 3 };
+  const saved = await request(path, token, payload);
+  assert.deepEqual(await request(path, token, payload), { ...saved, duplicated: true, verified: true });
+  for (const change of [{ quantity: 2 }, { date: '2026-10-11' }, { note: '新备注' }]) {
+    await request(path, token, { ...payload, ...change }, 409);
+  }
+  assert.equal((await request('items', token))[0].quantity, 3);
+  assert.deepEqual((await request(path + 's', token)).map(row => row.quantity), [3]);
+});
+
+test('同日盘点逆序补传后按实际时间保留最近 50 条，盘点日期优先于录入时间', async () => {
+  const { token, category } = await register('history-order');
+  const { id } = await request('items', token, { name: '茶叶', category_id: category, quantity: 3 });
+  const rows = Array.from({ length: 51 }, (_, index) => ({
+    sync_id: `history-${index}`, item_id: id, date: '2026-10-10', quantity: index,
+    created_at: `2026-10-10T02:${String(50 - index).padStart(2, '0')}:00.000Z`,
+  }));
+  const backfill = { ...rows[0], sync_id: 'older-day', date: '2026-10-09', created_at: '2026-10-11T00:00:00.000Z' };
+  const push = await request('sync/push', token, { itemChecks: [...rows, backfill] });
+  assert.equal(push.accepted, 52);
+  const history = await request(`items/${id}/checks`, token);
+  assert.equal(history.length, 50);
+  assert.equal(history[0].sync_id, 'history-0');
+  assert.equal(history.at(-1).sync_id, 'history-49');
+  const full = await request('sync', token, {});
+  assert.deepEqual(full.itemChecks.slice(0, 50), history);
+  assert.equal(full.itemChecks.at(-1).sync_id, 'older-day');
+  assert.equal(full.items[0].quantity, 3);
+});
+
 test('离线新物品与盘点正确关联，重试不能回滚新数量，按上海自然日提醒', async () => {
   const { token, category } = await register('inventory');
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);

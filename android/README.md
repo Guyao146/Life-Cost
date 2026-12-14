@@ -34,7 +34,12 @@
 
 正式构建从本地 `keystore.properties` 读取 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`。执行 `sh gradlew assembleRelease` 后检查 `app/build/outputs/apk/release/app-release.apk` 的签名。请独立备份签名密钥，勿将私钥和密码提交到仓库。
 
-GitHub Actions 在主分支或手动运行时读取 `KEYSTORE_BASE64` 和 `KEYSTORE_PASSWORD`。可选 `KEY_ALIAS` 默认 `lifecost`，`KEY_PASSWORD` 默认与密钥库密码相同。缺少必要配置时仅构建独立的调试包。拉取请求只运行测试。
+GitHub Actions 的 `Build APK` 工作流在 `main` 或 `master` 分支的相关推送以及手动运行时，先测试再打包。拉取请求只运行测试。
+
+- 默认自动选择包类型。`KEYSTORE_BASE64` 和 `KEYSTORE_PASSWORD` 两项 Secrets 齐全时构建签名正式包（`release`），缺少任一项时发出警告并构建独立调试包（`debug`）。`KEY_ALIAS` 默认 `lifecost`，`KEY_PASSWORD` 默认与密钥库密码相同。
+- 手动运行时，如需正式包，请勾选「必须构建签名正式包」（`require_release`，默认关闭）。缺少任一必需项时工作流会报错停止，不会回退到调试包。签名解码或正式构建失败时也不会回退。
+
+在运行页的 Artifacts 中下载 `LifeCost-APK-release` 或 `LifeCost-APK-debug`。包内文件名为 `LifeCost-v<版本名>-<版本号>-release.apk` 或 `LifeCost-v<版本名>-<版本号>-debug.apk`。运行摘要列出构建类型、用途、文件名和 APK 的 SHA-256。调试包不能用于覆盖升级正式版。
 
 ## 技术要点
 
@@ -46,7 +51,7 @@ GitHub Actions 在主分支或手动运行时读取 `KEYSTORE_BASE64` 和 `KEYST
 | 本地库 | Room（离线记账可用，pendingSync 标记待同步） |
 | 网络 | Retrofit + kotlinx-serialization |
 | 同步 | 增量 pull/push + LWW（updated_at 新者胜）+ sync_id 幂等 |
-| 自动记账 | NotificationListenerService 监听微信/支付宝支付通知，解析金额自动入账并同步（保守解析，拿不准不记） |
+| 自动记账 | NotificationListenerService 监听选定来源，按来源指定入账账户，解析金额自动入账并同步 |
 | 提醒 | WorkManager 每日记账提醒，Android 13 及以上申请通知权限 |
 | 焦点通知 | 标准通知携带 `miui.focus.param`，呈现方式取决于设备与系统支持 |
 | 安全 | 登录凭据和预算缓存使用 EncryptedSharedPreferences，系统备份与迁移排除账本与偏好 |
@@ -66,6 +71,8 @@ GitHub Actions 在主分支或手动运行时读取 `KEYSTORE_BASE64` 和 `KEYST
 - 从选定来源的通知中提取金额和摘要，生成账单并同步至云端。会对重复的通知事件去重，跳过包含多个金额或疑似未完成的支付。通知格式变化、不同来源重复提醒或通知缺失仍可能造成错记、重复或漏记，请定期核对。
 - 支持来源（可分别开关，默认仅微信+支付宝）：微信、支付宝、云闪付、小米钱包、美团、京东/京东金融、主流手机银行（工/农/中/建/招/邮储/浦发/中信/广发）。
 - 手机银行注意：需在**银行 App 内**开启动账/交易提醒，否则没有通知可采集；部分银行只推大额交易。
+- 每个已启用的来源组可单独选择入账账户。指定账户被删除或暂时不可用时，该来源暂停记账，重新选择或恢复「自动选择」即可。
+- 同一账号下，两条通知仅在有相同的明确完整交易号、金额和收支方向时才跨来源去重。缺少交易号时仅按通知事件防重，仍请定期核对。
 - 自动记的账带「自动」前缀，方便核对修改。
 
 **同步显示「离线」怎么办？**

@@ -679,6 +679,43 @@ internal fun TransactionSheet(
     }
 }
 
+@Composable
+private fun CaptureAccountPicker(owner: Long, group: CapturePrefs.SourceGroup, accounts: List<AccountEntity>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var bound by remember(owner, group.id) { mutableStateOf(CapturePrefs.boundAccount(context, owner, group.id)) }
+    var expanded by remember(owner, group.id) { mutableStateOf(false) }
+    val account = CapturePrefs.resolveAccount(group.id, bound, accounts)
+    val label = when {
+        account == null -> "账户不可用，已暂停 · 重新选择"
+        bound == null -> "自动选择 · ${account.name}"
+        else -> account.name
+    }
+    TextButton(onClick = { expanded = true }) {
+        Text("入账账户 · $label", color = if (account == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+    }
+    if (expanded) {
+        fun select(syncId: String?) {
+            CapturePrefs.bindAccount(context, owner, group.id, syncId)
+            bound = syncId
+            expanded = false
+        }
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            title = { Text("${group.label}入账账户") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OptionRow("自动选择", bound == null) { select(null) }
+                    if (accounts.isEmpty()) EmptyHint("暂无账户，可在设置中添加账户或刷新同步")
+                    accounts.forEach { item ->
+                        OptionRow(item.name, item.syncId == bound) { select(item.syncId) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text("取消") } },
+        )
+    }
+}
+
 // ==================== 设置 ====================
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -781,7 +818,7 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
                             when {
                                 !captureMaster -> "仅对当前账号生效，读取所选支付通知（未开启）"
                                 !listenerOk -> "需在系统设置授予「通知使用权」"
-                                else -> "微信/支付宝支付通知自动记一笔"
+                                else -> "从已开启的来源自动记账，联网后同步"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -807,6 +844,7 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
                     }
                 }
                 if (captureMaster && listenerOk) {
+                    val accounts by vm.accounts.collectAsState()
                     // 来源分组开关（动态渲染；默认仅微信+支付宝）
                     CapturePrefs.GROUPS.forEach { g ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -819,9 +857,10 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit, onLogout: () -> Uni
                                 },
                             )
                         }
+                        if (g.id in captureGroups) CaptureAccountPicker(owner, g, accounts)
                     }
                     Text(
-                        "· 手机银行需在银行 App 内开启动账提醒\n· 同一笔支付可能收到多条通知，请定期核对\n· 自动记账带「自动」前缀",
+                        "· 手机银行需在银行 App 内开启动账提醒\n· 指定账户不可用时暂停该来源，直至重新选择或账户恢复\n· 缺少共同交易号时可能重复，请定期核对带「自动」前缀的账单",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
