@@ -27,6 +27,16 @@ function todayStr() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// 与注册接口保持一致，避免提交浏览器允许的单段域名或空白分段。
+function validEmail(email) {
+  const parts = email.split('@');
+  if (email.length > 254 || parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (local.length > 64 || !local.split('.').every(part => /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/i.test(part))) return false;
+  const labels = domain.split('.');
+  return labels.length >= 2 && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
 function defaultFilter() {
   return { account_id: 0, category_id: 0, month: todayStr().slice(0, 7), type: '', q: '' };
 }
@@ -51,6 +61,7 @@ function app() {
   let listVersion = 0;
   let inventoryVersion = 0;
   let statsVersion = 0;
+  let profileVersion = 0;
   let trashVersion = 0;
   let transactionId;
   let itemId;
@@ -104,6 +115,10 @@ function app() {
     budgetError: '',
     budgetSaving: false,
     statsLoading: false,
+    // ---- 管理 ----
+    loginEmail: '',
+    profileLoading: false,
+    profileError: '',
     trash: [],
     trashLoading: false,
     trashMore: false,
@@ -147,13 +162,21 @@ function app() {
       }
       this.authNotice = sessionStorage.getItem('lifecost_notice') || '';
       sessionStorage.removeItem('lifecost_notice');
+      const checkSession = () => {
+        if ((localStorage.getItem('lifecost_token') || '') === this.token) return true;
+        this.token = '';
+        this.resetLoginAccount();
+        location.reload();
+        return false;
+      };
       window.addEventListener('storage', event => {
-        if ((event.key === null || event.key === 'lifecost_token') &&
-            (localStorage.getItem('lifecost_token') || '') !== this.token) location.reload();
+        if (event.key === null || event.key === 'lifecost_token') checkSession();
       });
       window.addEventListener('pagehide', () => this.stopQr());
       window.addEventListener('pageshow', event => {
-        if (event.persisted && this.authMode === 'qr' && !this.token) this.startQr();
+        if (!event.persisted || !checkSession()) return;
+        if (this.authMode === 'qr' && !this.token) this.startQr();
+        if (this.tab === 'settings') this.loadProfile();
       });
       try {
         const res = await fetch(API + '/api/auth/status');
@@ -336,9 +359,20 @@ function app() {
       }
     },
 
+    resetLoginAccount() {
+      ++profileVersion;
+      this.loginEmail = '';
+      this.profileLoading = false;
+      this.profileError = '';
+      this.preferences = {};
+      this.settingsError = '';
+    },
+
     async finishLogin(token) {
       localStorage.setItem('lifecost_token', token);
+      this.resetLoginAccount();
       this.token = token;
+      this.authEmail = '';
       this.authPassword = '';
       this.authMode = 'login';
       await this.fullSync();
@@ -370,6 +404,7 @@ function app() {
       }
       if (localStorage.getItem('lifecost_token') === this.token) localStorage.removeItem('lifecost_token');
       this.token = '';
+      this.resetLoginAccount();
       if (expired) sessionStorage.setItem('lifecost_expired', '1');
       if (notice) sessionStorage.setItem('lifecost_notice', notice);
       location.reload();
@@ -393,26 +428,71 @@ function app() {
       }
     },
 
+    loadSettings() {
+      return Promise.all([this.loadProfile(), this.loadTrash()]);
+    },
+
+    async loadProfile() {
+      const token = this.token;
+      if (!token || this.tab !== 'settings') return;
+      const version = ++profileVersion;
+      this.loginEmail = '';
+      this.profileError = '';
+      this.profileLoading = true;
+      try {
+        const data = await this.api('/api/auth/me');
+        if (version !== profileVersion || token !== this.token) return;
+        if (typeof data?.email !== 'string' || !data.email.trim()) throw new Error();
+        this.loginEmail = data.email.trim();
+      } catch {
+        if (version === profileVersion && token === this.token) this.profileError = '登录邮箱加载失败';
+      } finally {
+        if (version === profileVersion) this.profileLoading = false;
+      }
+    },
+
+    get settingsTitle() {
+      const { kind, id } = this.preferences;
+      if (kind === 'email') return '修改登录邮箱';
+      if (kind === 'password') return '修改登录密码';
+      return (id ? '编辑' : '添加') + ({ accounts: '账户', categories: '收支分类', 'item-categories': '物品分类' })[kind];
+    },
+
     openSettings(kind, account = null) {
       this.settingsError = '';
       this.preferences = {
         kind, id: account?.id, name: account?.name || '', type: account?.type || (kind === 'accounts' ? 'cash' : 'expense'),
         initial_balance: account?.initial_balance ?? 0, version: account?.updated_at,
-        currentPassword: '', newPassword: '', repeatPassword: '',
+        newEmail: '', currentPassword: '', newPassword: '', repeatPassword: '',
       };
     },
 
     async saveSettings() {
       if (this.saving || !this.preferences.kind) return;
       const values = this.preferences;
+      const token = this.token;
       this.settingsError = '';
       this.saving = true;
       try {
+        if (values.kind === 'email') {
+          const newEmail = values.newEmail.trim();
+          const { currentPassword } = values;
+          if (!validEmail(newEmail)) throw new Error('请填写有效的新邮箱');
+          if (newEmail.toLowerCase() === this.loginEmail.toLowerCase()) throw new Error('新邮箱不能与当前邮箱相同');
+          if (!currentPassword.trim()) throw new Error('请填写当前密码');
+          const result = await this.api('/api/auth/email', {
+            method: 'POST', body: JSON.stringify({ currentPassword, newEmail }),
+          });
+          if (token !== this.token) return;
+          if (result?.reloginRequired !== true) throw new Error('无法确认修改结果，请刷新后核对登录邮箱');
+          this.logout(false, '邮箱已修改，请使用新邮箱登录');
+          return;
+        }
         if (values.kind === 'password') {
           const { currentPassword, newPassword, repeatPassword } = values;
           if (newPassword !== repeatPassword) throw new Error('两次输入的新密码不一致');
           await this.api('/api/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
-          this.logout(false, '密码已修改，请使用新密码登录');
+          if (token === this.token) this.logout(false, '密码已修改，请使用新密码登录');
           return;
         }
         const payload = { name: values.name.trim() };
@@ -429,7 +509,7 @@ function app() {
         this.preferences = {};
         await this.fullSync();
       } catch (error) {
-        this.settingsError = error.message;
+        if (token === this.token) this.settingsError = error.message;
       } finally {
         this.saving = false;
       }
@@ -493,10 +573,11 @@ function app() {
         await this.loadTransactions();
         if (this.tab === 'stats') await this.loadStats();
         if (this.tab === 'inv' && await this.loadInventory() === undefined) return;
-        if (this.tab === 'settings') await this.loadTrash();
-        if (this.loadingList || (this.tab === 'stats' && this.statsLoading) || (this.tab === 'settings' && this.trashLoading)) return;
+        if (this.tab === 'settings') await this.loadSettings();
+        if (this.loadingList || (this.tab === 'stats' && this.statsLoading) ||
+            (this.tab === 'settings' && (this.trashLoading || this.profileLoading))) return;
         const failed = this.listError || (this.tab === 'stats' && this.statsError) ||
-          (this.tab === 'inv' && this.invError) || (this.tab === 'settings' && this.trashError);
+          (this.tab === 'inv' && this.invError) || (this.tab === 'settings' && (this.trashError || this.profileError));
         this.syncLabel = failed ? '同步失败' : synced();
       } catch (e) {
         this.syncLabel = '同步失败';

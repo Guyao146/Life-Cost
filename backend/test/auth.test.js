@@ -16,6 +16,10 @@ process.env.ADMIN_KEY = randomBytes(32).toString('hex');
 const { db } = require('../db');
 const oldId = db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)')
   .run('Old@Example.test', bcrypt.hashSync('old123', 10), new Date().toISOString()).lastInsertRowid;
+// 模拟已有的 1.6 认证版本表，确保服务启动时能原地升级，重启后不会重复迁移。
+db.exec(`CREATE TABLE auth_versions (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, version INTEGER NOT NULL
+)`);
 let server = require('../server')();
 let client = 0;
 beforeEach(() => { client++; });
@@ -299,6 +303,199 @@ test('旧密码校验期间完成改密，尚未签发的密码登录不能跨�
   }
   await pending;
   await request('auth/login', { email, password: newPassword });
+});
+
+const adminRequest = (path, payload, expected = 200) => request('admin/' + path, payload, null, expected, {
+  method: payload === undefined ? 'GET' : path.startsWith('users/') ? 'PATCH' : 'POST',
+  headers: { 'x-admin-key': process.env.ADMIN_KEY },
+});
+const rename = (token, newEmail, expected = 200) =>
+  request('auth/email', { currentPassword: password, newEmail }, token, expected);
+
+test('本人改邮箱保留原账本，撤销本人会话和二维码，不允许改他人或使用重复邮箱', async () => {
+  const email = 'before@example.test';
+  const owner = await register(email);
+  const second = await login(email);
+  const other = await register('untouched@example.test');
+  const pending = await scan(owner.token);
+  const before = (await access(owner.token)).data;
+  await request('auth/me', undefined, null, 401);
+  assert.deepEqual((await request('auth/me', undefined, owner.token)).data, { userId: owner.userId, email });
+  await rename(null, 'next@example.test', 401);
+  await rename(owner.token, 'bad', 400);
+  await rename(owner.token, email.toUpperCase(), 400);
+  await rename(owner.token, 'Untouched@example.test', 409);
+  await request('auth/email', { currentPassword: 'wrong', newEmail: 'next@example.test' }, owner.token, 400);
+  const result = await request('auth/email', {
+    userId: other.userId, currentPassword: password, newEmail: ' Next@Example.test ',
+  }, owner.token);
+  assert.deepEqual(result.data, { reloginRequired: true });
+  for (const token of [owner.token, second.token, legacy(owner.userId)]) await access(token, 401);
+  await request('auth/qr/poll', pending, null, 410);
+  await request('auth/login', { email, password }, null, 401);
+  const current = await login('next@example.test');
+  assert.equal(current.userId, owner.userId);
+  assert.deepEqual((await access(current.token)).data, before);
+  assert.equal((await request('auth/me', undefined, other.token)).data.email, 'untouched@example.test');
+});
+
+test('关闭公开注册时仅管理员可创建独立账本，列表和回执不泄露密码或令牌', async () => {
+  const user = await register('personal-login@example.test');
+  const fields = { email: ' Created@Example.test ', password };
+  await adminRequest('registration', { open: false });
+  try {
+    await request('admin/users', undefined, user.token, 401);
+    await request('admin/users', fields, user.token, 401);
+    await request('admin/users/1', fields, user.token, 401, { method: 'PATCH', headers: { 'x-admin-key': 'wrong' } });
+    await request('auth/register', fields, null, 403);
+    await adminRequest('users', { ...fields, email: 'invalid' }, 400);
+    await adminRequest('users', { ...fields, password: 'short' }, 400);
+    const { data: created } = await adminRequest('users', fields);
+    assert.deepEqual(Object.keys(created).sort(), ['created_at', 'email', 'id', 'version']);
+    assert.equal(created.email, 'created@example.test');
+    assert.notEqual(created.id, user.userId);
+    assert.equal(created.version, 0);
+    await adminRequest('users', { ...fields, email: created.email.toUpperCase() }, 409);
+    const { data: page } = await adminRequest('users?q=CREATED%40');
+    assert.deepEqual(page, { list: [created], total: 1, hasMore: false });
+    assert.equal((await adminRequest('users?q=created%40&offset=1')).data.list.length, 0);
+    await adminRequest('users?offset=-1', undefined, 400);
+    assert.equal((await request('auth/status')).data.registrationOpen, false);
+    await request('auth/register', { ...fields, email: 'still-closed@example.test' }, null, 403);
+    const fresh = await login(created.email);
+    const data = (await request('sync', {}, fresh.token)).data;
+    assert.ok(data.accounts.length && data.categories.length && data.itemCategories.length);
+    assert.equal(data.transactions.length, 0);
+    const original = (await access(user.token)).data;
+    assert.ok(!data.accounts.some(row => original.some(item => item.id === row.id)));
+  } finally {
+    await adminRequest('registration', { open: true });
+  }
+});
+
+test('管理员可单独修改邮箱、重置密码或同时修改，拒绝重名和过期编辑', async () => {
+  const owner = await register('manager-edit@example.test');
+  const other = await register('manager-taken@example.test');
+  const path = 'users/' + owner.userId;
+  const email = 'managed-new@example.test';
+  const qr = await scan(owner.token);
+  await adminRequest(path, { email }, 400);
+  await adminRequest(path, { expectedVersion: 0, email: 'Manager-taken@example.test', password: newPassword }, 409);
+  await adminRequest(path, { expectedVersion: 0, email: 'bad' }, 400);
+  await adminRequest(path, { expectedVersion: 0, password: 'short' }, 400);
+  await adminRequest(path, { expectedVersion: 0, password: '' }, 400);
+  await access(owner.token);
+  const changed = (await adminRequest(path, { expectedVersion: 0, email, password: '' })).data;
+  assert.equal(changed.version, 1);
+  assert.equal(changed.email, email);
+  await access(owner.token, 401);
+  await request('auth/qr/poll', qr, null, 410);
+  const renamed = await login(email);
+  assert.equal(renamed.userId, owner.userId);
+  await adminRequest(path, { expectedVersion: 0, password: newPassword }, 409);
+  await access(renamed.token);
+  await adminRequest(path, { expectedVersion: 1, password: newPassword });
+  await access(renamed.token, 401);
+  await request('auth/login', { email, password }, null, 401);
+  const session = (await request('auth/login', { email, password: newPassword })).data;
+  const last = (await adminRequest(path, { expectedVersion: 2, email: 'final@example.test', password })).data;
+  assert.equal(last.version, 3);
+  await access(session.token, 401);
+  assert.equal((await login(last.email)).userId, owner.userId);
+  await access(other.token);
+});
+
+test('仅改邮箱不会锁死历史超长密码，真正改密后使用新版规则', async () => {
+  const original = '密'.repeat(25);
+  const email = 'legacy-change@example.test';
+  db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)')
+    .run(email, bcrypt.hashSync(original, 10), new Date().toISOString());
+  const session = (await request('auth/login', { email, password: original })).data;
+  const next = 'after-legacy@example.test';
+  await request('auth/email', { currentPassword: original, newEmail: next }, session.token);
+  await access(session.token, 401);
+  const fresh = (await request('auth/login', { email: next, password: original })).data;
+  await change(fresh.token, original, '密'.repeat(24), 400);
+  await change(fresh.token, original, newPassword);
+  await request('auth/login', { email: next, password: original }, null, 401);
+  await request('auth/login', { email: next, password: newPassword });
+});
+
+test('改邮箱期间已开始校验的旧邮箱登录不能获得新会话', async context => {
+  const email = 'login-race@example.test';
+  const owner = await register(email);
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const compare = bcrypt.compare;
+  context.mock.method(bcrypt, 'compare', async (...args) => {
+    const match = await compare(...args);
+    started.resolve();
+    await resume.promise;
+    return match;
+  }, { times: 1 });
+  const pending = request('auth/login', { email, password }, null, 401);
+  await started.promise;
+  try {
+    await rename(owner.token, 'login-after@example.test');
+  } finally {
+    resume.resolve();
+    await pending;
+  }
+  assert.equal((await login('login-after@example.test')).userId, owner.userId);
+});
+
+test('管理员创建及修改失败会回滚，不影响原用户和扫码会话', async () => {
+  const email = 'admin-rollback@example.test';
+  const owner = await register(email);
+  const pending = await scan(owner.token);
+  const next = 'rolled-back@example.test';
+  db.exec(`CREATE TEMP TRIGGER stop_defaults BEFORE INSERT ON accounts
+    BEGIN SELECT RAISE(ABORT, 'private error'); END;
+    CREATE TEMP TRIGGER stop_revoke BEFORE DELETE ON qr_sessions
+    BEGIN SELECT RAISE(ABORT, 'private error'); END;`);
+  try {
+    const res = await adminRequest('users', { email: next, password }, 500);
+    assert.doesNotMatch(res.msg, /private error|SQLITE/);
+    await adminRequest('users/' + owner.userId, { email: next, password: newPassword, expectedVersion: 0 }, 500);
+  } finally {
+    db.exec('DROP TRIGGER stop_defaults; DROP TRIGGER stop_revoke');
+  }
+  assert.equal((await adminRequest('users?q=rolled-back')).data.total, 0);
+  await login(email);
+  await access(owner.token);
+  assert.equal((await request('auth/qr/poll', pending)).data.userId, owner.userId);
+});
+
+test('并发修改时只允许一个用户使用目标邮箱，不能覆盖其他人的编辑', async () => {
+  const owners = await Promise.all(['one', 'two'].map(suffix => register(`race-${suffix}@example.test`)));
+  const email = 'reserved@example.test';
+  const attempts = await Promise.all(owners.map(async owner => (await server).inject({
+    method: 'POST', url: '/api/auth/email', headers: { authorization: `Bearer ${owner.token}` },
+    payload: { currentPassword: password, newEmail: email },
+  })));
+  assert.deepEqual(attempts.map(r => r.statusCode).sort(), [200, 409]);
+  const index = attempts.findIndex(r => r.statusCode === 200);
+  assert.equal((await login(email)).userId, owners[index].userId);
+  await access(owners[index].token, 401);
+  await access(owners[1 - index].token);
+  await adminRequest('users/' + owners[index].userId, { expectedVersion: 0, password: newPassword }, 409);
+});
+
+test('管理员密钥未配置时关闭用户管理，密钥错误受限流保护', async () => {
+  const isolated = require('fastify')();
+  const auth = require('../auth')(randomBytes(32));
+  await isolated.register(auth.adminRoutes, { prefix: '/api/admin', adminKey: '', ok: data => ({ code: 0, data }) });
+  try {
+    for (const [method, url] of [['GET', '/users'], ['POST', '/users'], ['PATCH', '/users/1'], ['POST', '/registration']]) {
+      const response = await isolated.inject({ method, url: '/api/admin' + url, headers: { 'x-admin-key': 'test-only' } });
+      assert.equal(response.statusCode, 403);
+    }
+  } finally {
+    await isolated.close();
+  }
+  for (let attempt = 0; attempt < 10; attempt++) await request('admin/users', undefined, null, 401);
+  await request('admin/users', undefined, null, 429);
+  await request('auth/status');
 });
 
 test('并发改密只允许一次提交，成功后旧凭据不可重用', async () => {

@@ -1,4 +1,4 @@
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const { isIP } = require('node:net');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -105,7 +105,8 @@ module.exports = function createAuth(secret) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS auth_versions (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-      version INTEGER NOT NULL
+      version INTEGER NOT NULL,
+      legacy_password INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS auth_revocations (
       token_hash TEXT PRIMARY KEY,
@@ -114,12 +115,20 @@ module.exports = function createAuth(secret) {
     CREATE INDEX IF NOT EXISTS idx_auth_expiry ON auth_revocations(expires_at);
     CREATE INDEX IF NOT EXISTS idx_auth_email ON users(email COLLATE NOCASE);
   `);
+  // 老账号原先没有版本行。只改邮箱也会撤销会话，需单独保留旧密码兼容状态直到真正改密。
+  if (!db.prepare('PRAGMA table_info(auth_versions)').all().some(column => column.name === 'legacy_password')) {
+    db.exec('ALTER TABLE auth_versions ADD COLUMN legacy_password INTEGER NOT NULL DEFAULT 0');
+  }
   const { limitIp, passwordAttempt, clearLogin } = createLimiter();
   const dummyHash = bcrypt.hashSync(randomUUID(), 10);
   const credentials = db.prepare(`
-    SELECT users.email, users.password, auth_versions.version
+    SELECT users.email, users.password, auth_versions.version,
+           COALESCE(auth_versions.legacy_password, 1) AS legacy_password
     FROM users LEFT JOIN auth_versions ON auth_versions.user_id = users.id WHERE users.id = ?
   `);
+  const profileFields = `SELECT u.id, u.email, u.created_at, COALESCE(v.version, 0) AS version
+    FROM users u LEFT JOIN auth_versions v ON v.user_id = u.id`;
+  const profile = db.prepare(`${profileFields} WHERE u.id = ?`);
   const emailMatches = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 2');
   const exactEmail = db.prepare('SELECT id FROM users WHERE email = ?');
   const active = db.prepare(`
@@ -129,14 +138,16 @@ module.exports = function createAuth(secret) {
   `);
 
   function matchesPassword(user, password) {
-    const legacyPassword = user?.version === null;
+    const legacyPassword = user?.legacy_password === 1;
     if (!legacyPassword && (Buffer.byteLength(password) > 72 || /[\p{Cc}\p{Cs}]/u.test(password))) return false;
     return bcrypt.compare(password, user?.password ?? dummyHash);
   }
 
-  function issueLogin(userId, checkedHash) {
+  function issueLogin(userId, checked) {
     const user = credentials.get(userId);
-    if (checkedHash !== undefined && user?.password !== checkedHash) return null;
+    // 异步校验期间可能已改名或改密，不给旧登录请求签发新版本令牌。
+    if (checked && (!user || user.version !== checked.version || user.email !== checked.email ||
+        user.password !== checked.password)) return null;
     if (!user) throw new Error('登录用户不存在');
     const token = jwt.sign({ uid: userId, ver: user.version ?? 0, jti: randomUUID() }, secret, {
       algorithm: 'HS256', expiresIn: '7d',
@@ -172,37 +183,124 @@ module.exports = function createAuth(secret) {
     }
   }
 
+  function normalizeEmail(value) {
+    return typeof value === 'string' && validEmail(value.trim()) ? value.trim().toLowerCase() : null;
+  }
+
+  async function createUser(req, reply, ok, { admin = false, isRegistrationOpen } = {}) {
+    const closed = () => fail(reply, 403, '注册已关闭，请联系管理员');
+    if (!admin && !isRegistrationOpen()) return closed();
+    if (!limitIp(req, reply, admin ? 'admin-create' : 'register', 15, '注册过于频繁，请稍后重试')) return reply;
+    const email = normalizeEmail(req.body?.email);
+    if (!email) return fail(reply, 400, '请提供有效邮箱');
+    const error = passwordError(req.body.password);
+    if (error) return fail(reply, 400, error);
+    const hash = await bcrypt.hash(req.body.password, 10);
+    if (!admin && !isRegistrationOpen()) return closed();
+    const created = transaction(() => {
+      if (emailMatches.get(email)) return null;
+      const result = db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)')
+        .run(email, hash, nowISO());
+      const userId = Number(result.lastInsertRowid);
+      db.prepare('INSERT INTO auth_versions (user_id, version) VALUES (?, 0)').run(userId);
+      ensureUserDefaults(userId);
+      return admin ? profile.get(userId) : issueLogin(userId);
+    });
+    if (!created) return fail(reply, admin ? 409 : 400, '该邮箱已注册');
+    clearLogin(email);
+    return ok(created);
+  }
+
+  // 校验快照、修改凭据和撤销会话必须在同一事务完成。后台编辑以列表中的版本为准。
+  function updateUser(id, { email, hash, session, expectedVersion }, reply, ok) {
+    const result = transaction(() => {
+      if (session && !isActive(session)) return { error: 401 };
+      const current = credentials.get(id);
+      if (!current) return { error: 404, msg: '登录账号不存在' };
+      if (!session && (current.version ?? 0) !== expectedVersion) {
+        return { error: 409, msg: '账号信息已变更，请刷新列表后重试' };
+      }
+      const rename = email !== undefined && email !== current.email.toLowerCase();
+      if (!rename && !hash) return { error: 400, msg: '请填写不同的邮箱或新密码' };
+      if (rename && emailMatches.get(email)) return { error: 409, msg: '该邮箱已注册' };
+      if (rename) db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, id);
+      if (hash) db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hash, id);
+      db.prepare(`
+        INSERT INTO auth_versions (user_id, version, legacy_password) VALUES (?, 1, ?)
+        ON CONFLICT(user_id) DO UPDATE SET version = version + 1, legacy_password = excluded.legacy_password
+      `).run(id, hash ? 0 : current.legacy_password);
+      db.prepare('DELETE FROM qr_sessions WHERE user_id = ?').run(id);
+      return { oldEmail: current.email, row: profile.get(id) };
+    });
+    if (result.error === 401) return expired(reply);
+    if (result.error) return fail(reply, result.error, result.msg);
+    clearLogin(result.oldEmail);
+    clearLogin(result.row.email);
+    if (!session) return ok(result.row);
+    return ok({ reloginRequired: true }, hash ? '密码已修改，请重新登录' : '邮箱已修改，请重新登录');
+  }
+
+  async function adminRoutes(app, { ok, adminKey, setRegistrationOpen, isRegistrationOpen }) {
+    app.setErrorHandler(handleError);
+    const expected = adminKey?.trim() ? Buffer.from(digest(adminKey), 'hex') : null;
+    app.addHook('onRequest', async (req, reply) => {
+      if (!expected) return fail(reply, 403, '服务器未配置管理员密钥，无法远程管理');
+      const attempt = limitIp(req, reply, 'admin-key', 10, '管理员密钥尝试过于频繁，请稍后重试');
+      if (!attempt) return reply;
+      const key = req.headers['x-admin-key'];
+      if (!key || !timingSafeEqual(expected, Buffer.from(digest(key), 'hex'))) {
+        return fail(reply, 401, '管理员密钥错误');
+      }
+      attempt.count--;
+    });
+    app.post('/registration', async (req, reply) => {
+      const { open } = req.body || {};
+      if (typeof open !== 'boolean') return fail(reply, 400, 'open 必须为 true/false');
+      setRegistrationOpen(open);
+      return ok({ registrationOpen: isRegistrationOpen() });
+    });
+    app.get('/users', async (req, reply) => {
+      const { q = '', offset = '0' } = req.query;
+      if (typeof q !== 'string' || q.length > 254 || typeof offset !== 'string' ||
+          !/^\d+$/.test(offset) || !Number.isSafeInteger(Number(offset))) {
+        return fail(reply, 400, '请检查邮箱搜索内容和分页参数');
+      }
+      const filter = 'WHERE instr(lower(u.email), ?) > 0';
+      const keyword = q.trim().toLowerCase();
+      const { total } = db.prepare(`SELECT count(*) AS total FROM users u ${filter}`).get(keyword);
+      const list = db.prepare(`${profileFields} ${filter} ORDER BY u.id DESC LIMIT 30 OFFSET ?`)
+        .all(keyword, Number(offset));
+      return ok({ list, total, hasMore: Number(offset) + list.length < total });
+    });
+    app.post('/users', (req, reply) => createUser(req, reply, ok, { admin: true }));
+    app.patch('/users/:id', async (req, reply) => {
+      const id = Number(req.params.id);
+      const { email: address, password, expectedVersion } = req.body || {};
+      if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id ||
+          !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+        return fail(reply, 400, '请检查账号和版本');
+      }
+      const email = address === undefined ? undefined : normalizeEmail(address);
+      if (email === null) return fail(reply, 400, '请提供有效邮箱');
+      let hash;
+      if (password !== undefined && password !== '') {
+        const error = passwordError(password);
+        if (error) return fail(reply, 400, error);
+        hash = await bcrypt.hash(password, 10);
+      }
+      return updateUser(id, { email, hash, expectedVersion }, reply, ok);
+    });
+  }
+
   async function routes(app, { ok, isRegistrationOpen }) {
     app.setErrorHandler(handleError);
     await app.register(require('./qr'), { prefix: '/qr', issueLogin, ok, transaction, limitIp });
     app.get('/status', async () => ok({ registrationOpen: isRegistrationOpen() }));
-
-    app.post('/register', async (req, reply) => {
-      const closed = () => fail(reply, 403, '注册已关闭，请联系管理员');
-      if (!isRegistrationOpen()) return closed();
-      if (!limitIp(req, reply, 'register', 15, '注册过于频繁，请稍后重试')) return reply;
-      const { email, password } = req.body || {};
-      if (typeof email !== 'string' || !validEmail(email.trim())) return fail(reply, 400, '请提供有效邮箱');
-      const error = passwordError(password);
-      if (error) return fail(reply, 400, error);
-      const normalized = email.trim().toLowerCase();
-      const hash = await bcrypt.hash(password, 10);
-      if (!isRegistrationOpen()) return closed();
-      const login = transaction(() => {
-        const result = db.prepare(`
-          INSERT INTO users (email, password, created_at)
-          SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = ? COLLATE NOCASE)
-        `).run(normalized, hash, nowISO(), normalized);
-        if (!result.changes) return null;
-        const userId = Number(result.lastInsertRowid);
-        db.prepare('INSERT INTO auth_versions (user_id, version) VALUES (?, 0)').run(userId);
-        ensureUserDefaults(userId);
-        return issueLogin(userId);
-      });
-      if (!login) return fail(reply, 400, '该邮箱已注册');
-      clearLogin(normalized);
-      return ok(login);
+    app.get('/me', { preHandler: app.authenticate }, async (req, reply) => {
+      const user = profile.get(req.userId);
+      return user ? ok({ userId: user.id, email: user.email }) : expired(reply);
     });
+    app.post('/register', (req, reply) => createUser(req, reply, ok, { isRegistrationOpen }));
 
     app.post('/login', async (req, reply) => {
       const { email, password } = req.body || {};
@@ -216,7 +314,7 @@ module.exports = function createAuth(secret) {
       const user = account && credentials.get(account.id);
       const matches = await matchesPassword(user, password);
       if (!matches || !user) return incorrect();
-      const login = issueLogin(account.id, user.password);
+      const login = issueLogin(account.id, user);
       if (!login) return incorrect();
       success();
       return ok(login);
@@ -229,35 +327,43 @@ module.exports = function createAuth(secret) {
       return ok();
     });
 
+    async function verifyCurrentPassword(req, reply) {
+      const { currentPassword } = req.body || {};
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        fail(reply, 400, '请提供当前密码');
+        return null;
+      }
+      const success = passwordAttempt(req, reply, `change:${req.userId}`);
+      if (!success) return null;
+      const user = credentials.get(req.userId);
+      if (!user || !await matchesPassword(user, currentPassword)) {
+        fail(reply, 400, '当前密码错误');
+        return null;
+      }
+      success();
+      return user;
+    }
+
+    app.post('/email', { preHandler: app.authenticate }, async (req, reply) => {
+      const email = normalizeEmail(req.body?.newEmail);
+      if (!email) return fail(reply, 400, '请提供有效邮箱');
+      if (!await verifyCurrentPassword(req, reply)) return reply;
+      return updateUser(req.userId, { email, session: req.session }, reply, ok);
+    });
+
     app.post('/password', { preHandler: app.authenticate }, async (req, reply) => {
       const { currentPassword, newPassword } = req.body || {};
-      if (typeof currentPassword !== 'string' || !currentPassword) return fail(reply, 400, '请提供当前密码');
       const error = passwordError(newPassword);
       if (error) return fail(reply, 400, error);
-      const success = passwordAttempt(req, reply, `change:${req.userId}`);
-      if (!success) return reply;
-      const user = credentials.get(req.userId);
-      if (!user || !await matchesPassword(user, currentPassword)) return fail(reply, 400, '当前密码错误');
-      success();
-      if (newPassword === currentPassword || (user.version === null && await bcrypt.compare(newPassword, user.password))) {
+      const user = await verifyCurrentPassword(req, reply);
+      if (!user) return reply;
+      if (newPassword === currentPassword || (user.legacy_password && await bcrypt.compare(newPassword, user.password))) {
         return fail(reply, 400, '新密码不能与当前密码相同');
       }
       const hash = await bcrypt.hash(newPassword, 10);
-      const changed = transaction(() => {
-        if (!isActive(req.session)) return false;
-        db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hash, req.userId);
-        db.prepare(`
-          INSERT INTO auth_versions (user_id, version) VALUES (?, 1)
-          ON CONFLICT(user_id) DO UPDATE SET version = version + 1
-        `).run(req.userId);
-        db.prepare('DELETE FROM qr_sessions WHERE user_id = ?').run(req.userId);
-        return true;
-      });
-      if (!changed) return expired(reply);
-      clearLogin(user.email);
-      return ok({ reloginRequired: true }, '密码已修改，请重新登录');
+      return updateUser(req.userId, { hash, session: req.session }, reply, ok);
     });
   }
 
-  return { authenticate, routes, handleError };
+  return { authenticate, routes, adminRoutes };
 };

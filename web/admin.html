@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>LifeCost · 登录账号管理</title>
+<script src="admin.js?v=20261215-1" defer></script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #fff;
+    --surface: #f7f7f8;
+    --surface-high: #fff;
+    --text: #1a1a1e;
+    --heading: #14141a;
+    --muted: #646470;
+    --accent: #b84d66;
+    --accent-strong: #a03f57;
+    --accent-soft: rgba(184, 77, 102, .10);
+    --border: rgba(20, 20, 30, .09);
+    --control: #cdccd3;
+    --error: #b42336;
+    --success: #13793a;
+    --gradient: linear-gradient(135deg, #b84d66, #7c3aed);
+    --shadow: 0 1px 3px rgba(20, 20, 30, .06), 0 4px 12px rgba(20, 20, 30, .04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #1b1b1f;
+      --surface: #1f1f23;
+      --surface-high: #242428;
+      --text: #e8e8ee;
+      --heading: #f0f0f4;
+      --muted: #b6b6c2;
+      --accent: #ef9aab;
+      --accent-strong: #f4b3c3;
+      --accent-soft: rgba(239, 154, 171, .12);
+      --border: rgba(255, 255, 255, .1);
+      --control: #595960;
+      --error: #ff9292;
+      --success: #69db9b;
+      --shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 4px 12px rgba(0, 0, 0, .2);
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  body {
+    background:
+      radial-gradient(900px 520px at 92% -120px, var(--accent-soft), transparent 70%),
+      radial-gradient(720px 460px at -100px 260px, rgba(124, 58, 237, .07), transparent 70%),
+      var(--page);
+    background-attachment: fixed;
+    color: var(--text);
+    font: 15px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 900px; margin: auto; padding: 0 24px; }
+  .bar, .brand, .actions, .title, .pager, .identity, button, a {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .bar, .title, .pager { justify-content: space-between; flex-wrap: wrap; }
+  .bar { min-height: 80px; padding: 16px 0; }
+  .brand { color: var(--heading); font-size: 19px; font-weight: 700; gap: 8px; }
+  .brand svg { background: var(--gradient); color: white; border-radius: 10px; padding: 5px; }
+  svg { flex-shrink: 0; }
+  button, a { font: inherit; font-size: 14px; justify-content: center; gap: 6px; border-radius: 8px; }
+  a { color: var(--muted); text-decoration: none; min-height: 40px; }
+  a:hover { color: var(--accent); text-decoration: underline; }
+  button {
+    border: 1px solid transparent; padding: 8px 16px; min-height: 40px;
+    cursor: pointer; background: var(--accent-soft); color: var(--accent-strong); font-weight: 600;
+  }
+  button.primary { background: var(--gradient); color: white; }
+  button.plain { color: var(--text); border-color: var(--control); background: transparent; font-weight: 400; }
+  button:hover:enabled { border-color: var(--accent); box-shadow: var(--shadow); }
+  button.primary:hover:enabled { background: linear-gradient(135deg, #a03f57, #6d2fd4); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  h1, h2 { color: var(--heading); line-height: 1.4; }
+  h1 { font-size: clamp(21px, 4vw, 26px); }
+  h2 { font-size: 21px; }
+  .card { border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); background: var(--surface-high); }
+  .hint, .pager, .columns, time { color: var(--muted); font-size: 13px; }
+  .hint { margin-top: 6px; }
+  .error, .success { font-size: 14px; overflow-wrap: anywhere; }
+  .error:not(:empty) { color: var(--error); margin-top: 12px; }
+  .success:not(:empty) { color: var(--success); margin-bottom: 14px; }
+  label { display: block; margin: 18px 0 6px; font-size: 14px; font-weight: 500; }
+  input {
+    display: block; width: 100%; min-width: 0; border: 1px solid var(--control); border-radius: 8px;
+    color: var(--text); background: var(--surface-high); padding: 10px 12px; font: inherit; font-size: 16px;
+  }
+  input::placeholder { color: var(--muted); font-size: 14px; }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  input[aria-invalid="true"] { border-color: var(--error); }
+  input::-ms-reveal { display: none; }
+  #gate { min-height: calc(100svh - 80px); display: grid; place-items: center; padding: 24px 0 12vh; }
+  #access-form { width: min(100%, 400px); padding: 32px; }
+  .intro { text-align: center; margin-bottom: 26px; }
+  .intro svg { display: block; margin: 0 auto 16px; color: var(--accent); background: var(--accent-soft); border-radius: 16px; padding: 13px; }
+  #enter { width: 100%; margin-top: 22px; font-size: 15px; min-height: 46px; }
+  #workspace { margin: 24px 0 56px; }
+  .title { margin-bottom: 20px; }
+  #accounts { overflow: hidden; }
+  #search-form { display: flex; gap: 10px; padding: 20px 24px; }
+  .search-box { position: relative; flex: 1; min-width: 0; }
+  .search-box svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  #search { padding-left: 38px; }
+  .columns, #user-list li { display: grid; grid-template-columns: minmax(0, 1fr) 175px 64px; align-items: center; gap: 18px; padding: 12px 24px; }
+  .columns { padding-block: 10px; background: var(--surface); }
+  .columns span:last-child, #user-list button { justify-self: end; }
+  #user-list li + li, .pager { border-top: 1px solid var(--border); }
+  #user-list li:hover { background: var(--surface); }
+  .identity { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+  .avatar { flex: none; width: 36px; height: 36px; display: grid; place-items: center; color: var(--accent-strong); font-weight: 600; background: var(--accent-soft); border-radius: 12px; }
+  #user-list button { padding: 7px 14px; }
+  #result-state { padding: 44px 16px; text-align: center; color: var(--muted); font-size: 14px; }
+  #list-error { margin-top: 0; }
+  #retry { margin: 14px auto 0; }
+  .pager { padding: 16px 24px; font-variant-numeric: tabular-nums; }
+  .pager button, #exit { padding: 7px 12px; }
+  body:has(dialog[open]) { overflow: hidden; }
+  dialog { width: min(440px, calc(100% - 24px)); max-width: none; max-height: calc(100dvh - 24px); margin: auto; padding: 26px; color: var(--text); }
+  dialog::backdrop { background: rgba(15, 23, 42, .48); }
+  #target-note { background: var(--accent-soft); padding: 12px 14px; border-radius: 8px; margin-top: 14px; overflow-wrap: anywhere; font-size: 14px; }
+  #target-email { display: block; margin-bottom: 4px; }
+  fieldset { min-width: 0; border: 0; }
+  dialog .actions { margin-top: 24px; justify-content: flex-end; }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 14px; }
+    .bar { min-height: 68px; gap: 6px; padding: 12px 0; }
+    .brand { font-size: 16px; gap: 5px; }
+    .bar .actions { gap: 8px; }
+    .bar a, #exit { font-size: 13px; }
+    .bar a svg, .avatar, .columns, #add-user svg { display: none; }
+    #exit { padding-inline: 8px; }
+    #workspace { margin-top: 14px; }
+    #access-form, dialog { padding: 22px 18px; }
+    #search-form, .pager { padding: 14px; }
+    #search-form { border-bottom: 1px solid var(--border); }
+    #user-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 14px; }
+    #user-list button { grid-column: 2; grid-row: 1 / 3; }
+    time::before { content: '创建于 '; }
+    time { font-size: 12px; }
+    .pager { justify-content: center; }
+    .title button, .pager button { padding-inline: 10px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 10C6 4 10 0 12 2c2-2 6 2 0 8ZM14 11C17 3 22 6 21 8c3 2 0 7-7 3ZM13 14C22 14 21 20 18 20c-1 3-7 2-5-6ZM11 14C13 22 7 23 6 20c-3 0-4-6 5-6ZM10 11C3 15 0 10 3 8c-1-2 4-5 7 3Z"/>
+      </svg>
+      LifeCost
+    </div>
+    <nav class="actions" aria-label="页面导航">
+      <a href="/"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回账本</a>
+      <button id="exit" type="button" class="plain" hidden>退出管理</button>
+    </nav>
+  </header>
+  <main>
+    <section id="gate" aria-labelledby="access-title">
+      <form id="access-form" class="card" autocomplete="off">
+        <div class="intro">
+          <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5Z"/><circle cx="12" cy="10" r="2"/><path d="M12 12v3"/>
+          </svg>
+          <h1 id="access-title">登录账号管理</h1>
+          <p class="hint">仅限管理员使用，无需登录个人账本。</p>
+        </div>
+        <label for="admin-key">管理员密钥</label>
+        <input id="admin-key" type="password" autocomplete="off" required spellcheck="false" aria-describedby="key-hint access-error" placeholder="请输入管理员密钥">
+        <p class="hint" id="key-hint">密钥仅在本页使用，退出或离开页面后清除。</p>
+        <p id="access-error" class="error" role="alert"></p>
+        <button id="enter" type="submit" class="primary">进入后台</button>
+        <noscript>请启用 JavaScript 后进入后台。</noscript>
+      </form>
+    </section>
+
+    <section id="workspace" aria-labelledby="page-title" hidden>
+      <div class="title">
+        <h1 id="page-title">登录账号管理</h1>
+        <button id="add-user" type="button" class="primary" aria-haspopup="dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>新增账号
+        </button>
+      </div>
+      <p id="notice" class="success" role="status"></p>
+      <div class="card" id="accounts">
+        <form role="search" id="search-form" autocomplete="off">
+          <div class="search-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+            <input type="search" id="search" maxlength="254" aria-label="按邮箱搜索" placeholder="按邮箱搜索" spellcheck="false" autocapitalize="none">
+          </div>
+          <button type="submit">搜索</button>
+        </form>
+        <div id="results">
+          <div class="columns" aria-hidden="true"><span>登录邮箱</span><span>创建时间</span><span>操作</span></div>
+          <ul id="user-list" aria-label="登录账号"></ul>
+          <div id="result-state" hidden>
+            <p id="list-status" role="status"></p>
+            <p id="list-error" class="error" role="alert"></p>
+            <button type="button" id="retry" hidden>重试</button>
+          </div>
+          <nav class="pager" id="pagination" aria-label="账号分页" hidden>
+            <span id="total" role="status"></span>
+            <div class="actions">
+              <button id="prev" type="button" class="plain">上一页</button>
+              <span id="page" aria-live="polite"></span>
+              <button id="next" type="button" class="plain">下一页</button>
+            </div>
+          </nav>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="account-dialog" class="card" aria-labelledby="dialog-title">
+  <form id="account-form" autocomplete="off">
+    <h2 id="dialog-title">新增账号</h2>
+    <p id="target-note" hidden><strong id="target-email"></strong><span id="review" hidden aria-live="polite"></span>保存后，该用户需要在所有设备上重新登录。</p>
+    <fieldset id="account-fields" disabled>
+      <label for="email">登录邮箱</label>
+      <input id="email" type="email" maxlength="254" required autofocus autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@example.com">
+      <label for="password">新密码</label>
+      <input id="password" type="password" autocomplete="new-password" aria-describedby="password-hint">
+      <p class="hint" id="password-hint"><span id="optional-password" hidden>留空保留原密码。</span>至少 8 个字符，最多 72 个 UTF-8 字节。</p>
+      <label for="confirm-password">确认密码</label>
+      <input id="confirm-password" type="password" autocomplete="new-password" aria-describedby="form-error">
+    </fieldset>
+    <p id="form-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="cancel" class="plain">取消</button>
+      <button type="submit" id="save" class="primary">创建账号</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

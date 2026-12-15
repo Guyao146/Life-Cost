@@ -68,15 +68,9 @@ function duplicate(reply, row, expected, key = 'id') {
 // ==================== 认证 ====================
 await fastify.register(auth.routes, { prefix: '/api/auth', ok, isRegistrationOpen });
 
-// 管理员切换注册开关：请求头 X-Admin-Key，密钥配置在服务器 .env 的 ADMIN_KEY
-fastify.post('/api/admin/registration', { errorHandler: auth.handleError }, async (req, reply) => {
-  if (!ADMIN_KEY) return reply.code(403).send({ code: 403, msg: '服务器未配置 ADMIN_KEY，无法远程管理' });
-  const key = req.headers['x-admin-key'];
-  if (key !== ADMIN_KEY) return reply.code(401).send({ code: 401, msg: '管理员密钥错误' });
-  const { open } = req.body || {};
-  if (typeof open !== 'boolean') return reply.code(400).send({ code: 400, msg: 'open 必须为 true/false' });
-  setSetting('registration_open', open ? '1' : '0');
-  return ok({ registrationOpen: isRegistrationOpen() });
+await fastify.register(auth.adminRoutes, {
+  prefix: '/api/admin', ok, adminKey: ADMIN_KEY, isRegistrationOpen,
+  setRegistrationOpen: open => setSetting('registration_open', open ? '1' : '0'),
 });
 
 // ==================== 账户 ====================

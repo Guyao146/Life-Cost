@@ -178,6 +178,32 @@ test('网页库存新查询失败后迟到的旧查询不能覆盖结果和状�
   assert.equal(ui.invLoading, false);
 });
 
+test('登录邮箱加载失败时不显示过时邮箱或误报同步成功，迟到的响应不覆盖新会话', async () => {
+  const ui = page();
+  ui.tab = 'settings';
+  ui.token = 'test-only';
+  const late = Promise.withResolvers();
+  ui.api = () => late.promise;
+  const old = ui.loadProfile();
+  ui.token = 'other-test';
+  ui.api = async path => {
+    if (path === '/api/auth/me') throw Error('断网');
+    if (path.includes('/transactions')) return { list: [], summary: {} };
+    if (path.includes('/trash')) return { list: [], hasMore: false };
+    return [];
+  };
+  await ui.fullSync();
+  late.resolve({ email: 'old@example.test' });
+  await old;
+  assert.equal(ui.loginEmail, '');
+  assert.match(ui.profileError, /加载失败/);
+  assert.equal(ui.syncLabel, '同步失败');
+  ui.api = async () => ({ email: 'new@example.test' });
+  await ui.loadProfile();
+  assert.equal(ui.loginEmail, 'new@example.test');
+  assert.equal(ui.profileError, '');
+});
+
 test('网页管理页回收站加载失败时不误报已同步', async () => {
   const ui = page();
   ui.tab = 'settings';

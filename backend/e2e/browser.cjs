@@ -9,6 +9,7 @@ const temp = fs.mkdtempDisposableSync(path.join(require('node:os').tmpdir(), 'li
 delete process.env.LIFECOST_WEB_DIR;
 process.env.LIFECOST_DATA_DIR = temp.path;
 process.env.REGISTRATION_ENABLED = 'true';
+process.env.ADMIN_KEY = crypto.randomBytes(32).toString('hex');
 process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
 const { db } = require('../db');
 let browser, server;
@@ -183,6 +184,62 @@ async function main() {
   }
   assert.equal(await sessionStatus(qrToken), 401);
   assert.equal(await sessionStatus(login.token), 200);
+
+  // 用同一账号修改邮箱后重新登录，账本不变，旧会话和旧邮箱都已失效。
+  await field('邮箱').fill(email);
+  await field('密码').fill('a-new-demo-password');
+  await click('登录');
+  await see('共 5 笔');
+  await click('管理');
+  await see(email);
+  await click('修改登录邮箱');
+  const renamed = 'renamed@example.test';
+  await field('新邮箱').fill(renamed);
+  await field('当前密码').fill('a-new-demo-password');
+  await click('修改邮箱并退出');
+  await see('邮箱已修改，请使用新邮箱登录');
+  assert.equal(await sessionStatus(login.token), 401);
+  await field('邮箱').fill(renamed);
+  await field('密码').fill('a-new-demo-password');
+  await click('登录');
+  await see('共 5 笔');
+  const originalToken = await page.evaluate(() => localStorage.getItem('lifecost_token'));
+  const closed = await server.inject({ method: 'POST', url: '/api/admin/registration',
+    headers: { 'x-admin-key': process.env.ADMIN_KEY }, payload: { open: false } });
+  assert.equal(closed.statusCode, 200);
+  await page.goto(origin + '/admin.html');
+  await field('管理员密钥').fill(process.env.ADMIN_KEY);
+  await click('进入后台');
+  await see(renamed);
+  await narrow('admin');
+  await click('新增账号');
+  const created = 'created@example.test';
+  await field('登录邮箱').fill(created);
+  await field('新密码').fill(password);
+  await field('确认密码').fill(password);
+  await narrow('create user');
+  await click('创建账号');
+  await click('编辑 ' + created);
+  const updated = 'updated@example.test';
+  await field('登录邮箱').fill(updated);
+  await field('新密码').fill('another-test-password');
+  await field('确认密码').fill('another-test-password');
+  await click('保存修改');
+  await see('确认修改账号');
+  await click('返回编辑');
+  assert.equal(await field('登录邮箱').inputValue(), updated);
+  await click('保存修改');
+  await click('确认保存');
+  await button('编辑 ' + updated).waitFor({ state: 'visible' });
+  await click('退出管理');
+  await button('进入后台').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('lifecost_token')), originalToken);
+  assert.equal(await sessionStatus(originalToken), 200);
+  const another = await post('auth/login', { email: updated, password: 'another-test-password' });
+  assert.notEqual(another.userId, login.userId);
+  assert.equal((await post('sync', {}, another.token)).transactions.length, 0);
+  assert.equal((await server.inject({ url: '/api/auth/status' })).json().data.registrationOpen, false);
+  console.log('Login email change, admin creation, editing and independent sessions passed');
   assert.deepEqual(errors, []);
   console.log('Password change, all sessions invalidated, QR decode, simulated approval and logout passed');
 }

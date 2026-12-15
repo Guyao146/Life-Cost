@@ -598,8 +598,12 @@
   .month-pair > span { width: min(26%, 16px); border-radius: 4px 4px 0 0; }
   .month-pair > span:first-child, .legend-dot.positive { background: #21965f; }
   .month-pair > span:last-child, .legend-dot.negative { background: #cc5266; }
-  .settings-grid { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .settings-grid button { font-size: 14px; padding: 12px 4px; }
+  .admin-link { text-underline-offset: 3px; }
+  .admin-link:hover, .admin-link:focus-visible { color: var(--accent-strong); }
+  .login-details { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .login-email { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .settings-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .settings-grid button { flex: 1 1 115px; font-size: 14px; padding: 12px 4px; }
   .small-note { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.7; }
   .tx-amount, .budget-amount, .legend-item, .donut-total { overflow-wrap: anywhere; }
   .donut-total { text-align: center; max-width: 94px; }
@@ -634,6 +638,8 @@
     .filter-row input[type="search"] { min-width: 142px; }
     .month-bars { gap: 4px; }
     .section-title .title { font-size: 16px; }
+    .login-details .tools { width: 100%; }
+    .login-details .tools button { flex: 1 1 104px; }
     .budget-editor .tools { gap: 5px; }
     button.month-col { font-size: 11px; }
     .tx-item .tx-main:first-child + .tools { grid-column: 3 / -1; }
@@ -750,7 +756,7 @@
         <button :class="tab === 'list' && 'active'" @click="tab = 'list'">账单</button>
         <button :class="tab === 'stats' && 'active'" @click="tab = 'stats'; loadStats()">统计</button>
         <button :class="tab === 'inv' && 'active'" @click="tab = 'inv'; loadInventory()">库存</button>
-        <button :class="tab === 'settings' && 'active'" @click="tab = 'settings'; loadTrash()">管理</button>
+        <button :class="tab === 'settings' && 'active'" @click="tab = 'settings'; loadSettings()">管理</button>
       </div>
 
       <!-- ============ 账单页 ============ -->
@@ -1031,6 +1037,22 @@
         <div class="fade-up">
           <div class="card">
             <div class="section-title">
+              <h3 class="title">登录账号</h3>
+              <a class="muted admin-link" href="/admin.html" title="仅限管理员">账号后台</a>
+            </div>
+            <div class="login-details">
+              <div class="login-email" role="status">
+                <span :class="!loginEmail && 'muted'" x-text="profileLoading ? '正在加载登录邮箱…' : (profileError || loginEmail)"></span>
+                <button class="ghost small" :class="!profileError && 'hidden'" @click="loadProfile()">重试</button>
+              </div>
+              <div class="tools">
+                <button class="ghost" :disabled="saving || !loginEmail" @click="openSettings('email')">修改登录邮箱</button>
+                <button class="ghost" :disabled="saving" @click="openSettings('password')">修改登录密码</button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="section-title">
               <h3 class="title">记账账户</h3>
               <button class="ghost small" @click="openSettings('accounts')">＋ 添加账户</button>
             </div>
@@ -1053,7 +1075,6 @@
               <button class="ghost" @click="openSettings('categories')">添加收支分类</button>
               <button class="ghost" @click="openSettings('item-categories')">添加物品分类</button>
               <button class="ghost" @click="download('json')" :disabled="downloading" x-text="downloading ? '导出中…' : '导出个人数据'"></button>
-              <button class="ghost" @click="openSettings('password')">修改登录密码</button>
             </div>
             <p class="small-note">个人数据以 JSON 格式下载，含账单、预算、账户、库存、盘点和回收站。只需要表格时，请在账单页筛选后导出 CSV。</p>
           </div>
@@ -1085,19 +1106,27 @@
       <template x-if="preferences.kind">
         <div class="modal-mask" @click.self="if (!saving) preferences = {}" @keydown.escape.window="if (!saving) preferences = {}">
           <form class="card modal-box" role="dialog" aria-modal="true" aria-labelledby="settings-title" @submit.prevent="saveSettings()">
-            <h3 id="settings-title" class="title" x-text="preferences.kind === 'password' ? '修改登录密码' : (preferences.id ? '编辑' : '添加') + ({ accounts: '账户', categories: '收支分类', 'item-categories': '物品分类' })[preferences.kind]"></h3>
-            <template x-if="preferences.kind === 'password'">
+            <h3 id="settings-title" class="title" x-text="settingsTitle"></h3>
+            <template x-if="preferences.kind === 'email' || preferences.kind === 'password'">
               <div>
+                <template x-if="preferences.kind === 'email'">
+                  <div class="field"><label for="new-email">新邮箱</label>
+                    <input id="new-email" type="email" x-model="preferences.newEmail" maxlength="254" autocomplete="off" autocapitalize="none" :disabled="saving" required></div>
+                </template>
                 <div class="field"><label for="current-password">当前密码</label>
-                  <input id="current-password" type="password" x-model="preferences.currentPassword" autocomplete="current-password" required></div>
-                <div class="field"><label for="new-password">新密码（至少 8 个字符）</label>
-                  <input id="new-password" type="password" x-model="preferences.newPassword" autocomplete="new-password" required></div>
-                <div class="field"><label for="repeat-password">再次输入新密码</label>
-                  <input id="repeat-password" type="password" x-model="preferences.repeatPassword" autocomplete="new-password" required></div>
-                <p class="msg">修改成功后，所有设备都需要重新登录。请先确认手机端已同步。</p>
+                  <input id="current-password" type="password" x-model="preferences.currentPassword" autocomplete="current-password" :disabled="saving" required></div>
+                <template x-if="preferences.kind === 'password'">
+                  <div>
+                    <div class="field"><label for="new-password">新密码（至少 8 个字符）</label>
+                      <input id="new-password" type="password" x-model="preferences.newPassword" autocomplete="new-password" required></div>
+                    <div class="field"><label for="repeat-password">再次输入新密码</label>
+                      <input id="repeat-password" type="password" x-model="preferences.repeatPassword" autocomplete="new-password" required></div>
+                  </div>
+                </template>
+                <p class="msg" x-text="preferences.kind === 'email' ? '修改后请用新邮箱重新登录，密码不变。请先确认手机端已同步。' : '修改成功后，所有设备都需要重新登录。请先确认手机端已同步。'"></p>
               </div>
             </template>
-            <template x-if="preferences.kind !== 'password'">
+            <template x-if="preferences.kind !== 'password' && preferences.kind !== 'email'">
               <div>
                 <div class="field">
                   <label for="entry-name">名称</label>
@@ -1128,10 +1157,10 @@
                 </template>
               </div>
             </template>
-            <div class="msg err" x-show="settingsError" role="alert" x-text="settingsError"></div>
+            <div class="msg err" :class="!settingsError && 'hidden'" role="alert" x-text="settingsError"></div>
             <div class="tools">
               <button type="button" class="ghost" :disabled="saving" @click="preferences = {}">取消</button>
-              <button type="submit" style="flex:1" :disabled="saving" x-text="saving ? '正在保存…' : (preferences.kind === 'password' ? '修改密码并退出' : '保存')"></button>
+              <button type="submit" style="flex:1" :disabled="saving" x-text="saving ? '正在保存…' : ({ email: '修改邮箱并退出', password: '修改密码并退出' }[preferences.kind] || '保存')"></button>
             </div>
           </form>
         </div>
@@ -1326,6 +1355,6 @@
     </div>
   </template>
 </div>
-<script src="app.js?v=20261214-1"></script>
+<script src="app.js?v=20261215-1"></script>
 </body>
 </html>
