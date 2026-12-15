@@ -9,7 +9,7 @@ const temp = fs.mkdtempDisposableSync(path.join(require('node:os').tmpdir(), 'li
 delete process.env.LIFECOST_WEB_DIR;
 process.env.LIFECOST_DATA_DIR = temp.path;
 process.env.REGISTRATION_ENABLED = 'true';
-process.env.ADMIN_KEY = crypto.randomBytes(32).toString('hex');
+delete process.env.ADMIN_KEY;
 process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
 const { db } = require('../db');
 let browser, server;
@@ -25,7 +25,8 @@ async function main() {
     assert.equal(response.statusCode, 200, url);
     return response.json().data;
   };
-  const { token } = await post('auth/register', { email, password });
+  const { token, userId } = await post('auth/register', { email, password });
+  db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(userId);
   const data = await post('sync', {}, token);
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   for (const [name, amount, description, index] of [
@@ -205,12 +206,15 @@ async function main() {
   await see('共 5 笔');
   const originalToken = await page.evaluate(() => localStorage.getItem('lifecost_token'));
   const closed = await server.inject({ method: 'POST', url: '/api/admin/registration',
-    headers: { 'x-admin-key': process.env.ADMIN_KEY }, payload: { open: false } });
+    headers: { authorization: 'Bearer ' + originalToken }, payload: { open: false } });
   assert.equal(closed.statusCode, 200);
-  await page.goto(origin + '/admin.html');
-  await field('管理员密钥').fill(process.env.ADMIN_KEY);
-  await click('进入后台');
+  await click('管理');
+  const adminLink = page.getByRole('link', { name: '账号后台' });
+  await adminLink.click();
   await see(renamed);
+  await see('当前账号');
+  assert.equal(await field('管理员密钥').count(), 0);
+  assert.equal(await button('编辑 ' + renamed).count(), 0);
   await narrow('admin');
   await click('新增账号');
   const created = 'created@example.test';
@@ -218,6 +222,10 @@ async function main() {
   await field('新密码').fill(password);
   await field('确认密码').fill(password);
   await narrow('create user');
+  await page.route('**/api/admin/users', route => route.fulfill({ status: 429, json: { code: 429 } }), { times: 1 });
+  await click('创建账号');
+  await see('请求过于频繁，请稍后重试。');
+  assert.equal(await field('登录邮箱').inputValue(), created);
   await click('创建账号');
   await click('编辑 ' + created);
   const updated = 'updated@example.test';
@@ -231,15 +239,38 @@ async function main() {
   await click('保存修改');
   await click('确认保存');
   await button('编辑 ' + updated).waitFor({ state: 'visible' });
-  await click('退出管理');
-  await button('进入后台').waitFor({ state: 'visible' });
+  await page.getByRole('link', { name: '返回账本' }).click();
+  await see('共 5 笔');
   assert.equal(await page.evaluate(() => localStorage.getItem('lifecost_token')), originalToken);
   assert.equal(await sessionStatus(originalToken), 200);
   const another = await post('auth/login', { email: updated, password: 'another-test-password' });
   assert.notEqual(another.userId, login.userId);
   assert.equal((await post('sync', {}, another.token)).transactions.length, 0);
   assert.equal((await server.inject({ url: '/api/auth/status' })).json().data.registrationOpen, false);
-  console.log('Login email change, admin creation, editing and independent sessions passed');
+
+  // 另一个标签页退出时，已打开的后台不得继续显示用户列表或编辑表单。
+  const panel = await context.newPage();
+  await panel.goto(origin + '/admin.html');
+  await panel.getByRole('button', { name: '编辑 ' + updated }).click();
+  await panel.getByRole('dialog').waitFor();
+  await click('退出');
+  await see('登录 LifeCost');
+  await panel.getByRole('dialog').waitFor({ state: 'hidden' });
+  await panel.getByText(renamed, { exact: true }).waitFor({ state: 'hidden' });
+  await panel.close();
+  await field('邮箱').fill(updated);
+  await field('密码').fill('another-test-password');
+  await click('登录');
+  await click('管理');
+  await see(updated);
+  assert.equal(await adminLink.count(), 0);
+  await page.goto(origin + '/admin.html');
+  await page.getByText(/没有管理权限/).waitFor();
+  assert.equal(await button('新增账号').isVisible(), false);
+  assert.equal(await page.getByText(renamed, { exact: true }).isVisible(), false);
+  await page.getByRole('link', { name: '返回账本' }).first().click();
+  await see('共 0 笔');
+  console.log('Admin session, ordinary user isolation, cross-tab logout and user management passed');
   assert.deepEqual(errors, []);
   console.log('Password change, all sessions invalidated, QR decode, simulated approval and logout passed');
 }

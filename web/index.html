@@ -1038,7 +1038,9 @@
           <div class="card">
             <div class="section-title">
               <h3 class="title">登录账号</h3>
-              <a class="muted admin-link" href="/admin.html" title="仅限管理员">账号后台</a>
+              <template x-if="isAdmin">
+                <a class="muted admin-link" href="/admin.html">账号后台</a>
+              </template>
             </div>
             <div class="login-details">
               <div class="login-email" role="status">
@@ -1355,6 +1357,6 @@
     </div>
   </template>
 </div>
-<script src="app.js?v=20261215-1"></script>
+<script src="app.js?v=20261215-2"></script>
 </body>
 </html>

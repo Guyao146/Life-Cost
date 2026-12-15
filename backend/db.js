@@ -26,6 +26,7 @@ function initSchema() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       email TEXT UNIQUE NOT NULL,
       password TEXT NOT NULL,
+      is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
       created_at TEXT NOT NULL
     );
 
@@ -145,6 +146,9 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
     CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
   `);
+  if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'is_admin')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1))');
+  }
   for (const table of ['transactions', 'items', 'item_checks']) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === 'received_at')) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN received_at TEXT`);

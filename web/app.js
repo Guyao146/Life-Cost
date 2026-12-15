@@ -117,6 +117,7 @@ function app() {
     statsLoading: false,
     // ---- 管理 ----
     loginEmail: '',
+    isAdmin: false,
     profileLoading: false,
     profileError: '',
     trash: [],
@@ -362,6 +363,7 @@ function app() {
     resetLoginAccount() {
       ++profileVersion;
       this.loginEmail = '';
+      this.isAdmin = false;
       this.profileLoading = false;
       this.profileError = '';
       this.preferences = {};
@@ -437,6 +439,7 @@ function app() {
       if (!token || this.tab !== 'settings') return;
       const version = ++profileVersion;
       this.loginEmail = '';
+      this.isAdmin = false;
       this.profileError = '';
       this.profileLoading = true;
       try {
@@ -444,6 +447,7 @@ function app() {
         if (version !== profileVersion || token !== this.token) return;
         if (typeof data?.email !== 'string' || !data.email.trim()) throw new Error();
         this.loginEmail = data.email.trim();
+        this.isAdmin = data.isAdmin === true;
       } catch {
         if (version === profileVersion && token === this.token) this.profileError = '登录邮箱加载失败';
       } finally {

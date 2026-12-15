@@ -193,15 +193,22 @@ test('登录邮箱加载失败时不显示过时邮箱或误报同步成功，�
     return [];
   };
   await ui.fullSync();
-  late.resolve({ email: 'old@example.test' });
+  late.resolve({ email: 'old@example.test', isAdmin: true });
   await old;
   assert.equal(ui.loginEmail, '');
+  assert.equal(ui.isAdmin, false);
   assert.match(ui.profileError, /加载失败/);
   assert.equal(ui.syncLabel, '同步失败');
   ui.api = async () => ({ email: 'new@example.test' });
   await ui.loadProfile();
   assert.equal(ui.loginEmail, 'new@example.test');
   assert.equal(ui.profileError, '');
+  assert.equal(ui.isAdmin, false);
+  ui.api = async () => ({ email: 'admin@example.test', isAdmin: true });
+  await ui.loadProfile();
+  assert.equal(ui.isAdmin, true);
+  ui.resetLoginAccount();
+  assert.equal(ui.isAdmin, false);
 });
 
 test('网页管理页回收站加载失败时不误报已同步', async () => {

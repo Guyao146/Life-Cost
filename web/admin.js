@@ -1,10 +1,9 @@
-// 独立管理页。密钥只在本页闭包中保留，不使用个人登录会话。
+// 管理页共用账本登录会话，管理权限以服务端的校验结果为准。
 (() => {
   'use strict';
 
   const byId = id => document.getElementById(id);
-  const keyInput = byId('admin-key');
-  const enter = byId('enter');
+  const tokenKey = 'lifecost_token';
   const gate = byId('gate');
   const workspace = byId('workspace');
   const search = byId('search');
@@ -18,11 +17,15 @@
   const save = byId('save');
   const api = '/api/admin/users';
   const pageSize = 30;
+  const rateLimitError = '请求过于频繁，请稍后重试。';
   const dateFormat = new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   });
 
-  let adminKey = '';
+  let active = true;
+  let token = '';
+  let userId = null;
+  let accessRequest;
   let offset = 0;
   let searchTimer;
   let listRequest;
@@ -33,17 +36,19 @@
   async function request(controller, url, method = 'GET', body) {
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const headers = { 'X-Admin-Key': adminKey };
+      const headers = { Authorization: 'Bearer ' + token };
       if (body) headers['Content-Type'] = 'application/json';
       const response = await fetch(url, {
         method, headers, body: body && JSON.stringify(body), signal: controller.signal,
         mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
       });
+      if (response.status === 401 || response.status === 403) throw { code: response.status };
       const result = await response.json().catch(() => null);
+      controller.signal.throwIfAborted();
       if (!response.ok || result?.code !== 0) {
         // 只从错误响应识别错误类型，避免将服务端回显的敏感内容带到页面。
         const code = response.ok ? result?.code : response.status;
-        const duplicate = /已注册|已存在|已被|已占用|重复|已使用/.test(result?.msg);
+        const duplicate = /已注册|已存在|已被.*(?:占用|使用|注册)|已占用|重复|已使用/.test(result?.msg);
         throw { code, duplicate };
       }
       return result.data;
@@ -52,11 +57,24 @@
     }
   }
 
-  function accessError(code) {
-    if (code === 401) return '管理员密钥无效，请重新输入。';
-    if (code === 403) return '服务器未配置管理员密钥（ADMIN_KEY），请联系服务器管理员。';
-    if (code === 429) return '请求过于频繁，请稍后重试。';
-    return '账号列表加载失败，请检查网络后重试。';
+  function readToken() {
+    try {
+      return localStorage.getItem(tokenKey) || '';
+    } catch {
+      return null;
+    }
+  }
+
+  // storage 事件可能晚于请求响应。提交前和处理响应前都核对当前会话。
+  function checkToken() {
+    if (!active) return false;
+    if (readToken() === token) return true;
+    checkAccess();
+    return false;
+  }
+
+  function canManage() {
+    return checkToken() && userId !== null;
   }
 
   function stopList() {
@@ -80,17 +98,23 @@
   function clearEditor() {
     if (dialog.open) dialog.close();
     form.reset();
-    byId('review').textContent = '';
+    target = null;
+    stale = false;
+    reviewChanges();
     byId('account-fields').disabled = true;
+    byId('target-note').hidden = byId('optional-password').hidden = true;
     byId('target-email').textContent = '';
     byId('form-error').textContent = '';
     confirmation.removeAttribute('aria-invalid');
-    target = null;
-    stale = false;
+    dialog.removeAttribute('aria-describedby');
+    cancel.disabled = save.disabled = save.hidden = false;
   }
 
-  function exitManagement(message = '') {
-    adminKey = '';
+  function resetPage() {
+    userId = null;
+    workspace.hidden = true;
+    accessRequest?.abort();
+    accessRequest = null;
     stopList();
     saveRequest?.abort();
     saveRequest = null;
@@ -98,38 +122,83 @@
     offset = 0;
     list.replaceChildren();
     search.value = '';
-    for (const id of ['notice', 'list-error', 'list-status', 'total', 'page']) byId(id).textContent = '';
-    workspace.hidden = byId('exit').hidden = true;
+    for (const id of ['notice', 'list-error', 'list-status', 'total', 'page', 'access-error', 'access-status']) {
+      byId(id).textContent = '';
+    }
+    for (const id of ['pagination', 'result-state', 'retry', 'login-link', 'access-retry']) byId(id).hidden = true;
+    byId('add-user').disabled = true;
     gate.hidden = false;
-    keyInput.value = '';
-    enter.disabled = keyInput.disabled = false;
-    enter.textContent = '进入后台';
-    byId('access-error').textContent = message;
   }
 
-  byId('exit').addEventListener('click', () => {
-    exitManagement();
-    keyInput.focus();
-  });
-  window.addEventListener('pagehide', () => exitManagement());
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) exitManagement();
-  });
+  function handleDenial(code) {
+    if (code !== 401 && code !== 403) return false;
+    resetPage();
+    if (code === 401) {
+      try {
+        if (token && localStorage.getItem(tokenKey) === token) localStorage.removeItem(tokenKey);
+      } catch { /* 存储不可用时仍要关闭管理界面。 */ }
+      token = '';
+      byId('access-error').textContent = '请先登录';
+      byId('login-link').hidden = false;
+    } else {
+      byId('access-error').textContent = '没有管理权限';
+    }
+    return true;
+  }
 
-  byId('access-form').addEventListener('submit', event => {
-    event.preventDefault();
-    if (adminKey || enter.disabled) return;
-    adminKey = keyInput.value.trim();
-    keyInput.value = '';
-    if (!adminKey) {
-      byId('access-error').textContent = '请输入管理员密钥。';
-      keyInput.focus();
+  async function checkAccess() {
+    if (!active) return;
+    resetPage();
+    token = readToken();
+    if (token === '') {
+      handleDenial(401);
       return;
     }
-    byId('access-error').textContent = '';
-    enter.disabled = keyInput.disabled = true;
-    enter.textContent = '正在验证…';
-    loadList(0);
+    if (token === null) {
+      byId('access-error').textContent = '无法读取登录状态，请允许本站使用本地存储后重试。';
+      byId('access-retry').hidden = false;
+      return;
+    }
+    const controller = accessRequest = new AbortController();
+    byId('access-status').textContent = '正在验证管理权限…';
+    try {
+      const profile = await request(controller, '/api/auth/me');
+      if (controller !== accessRequest || !checkToken()) return;
+      if (profile?.isAdmin === false) return handleDenial(403);
+      if (profile?.isAdmin !== true || !Number.isSafeInteger(profile.userId) || profile.userId <= 0) throw new Error();
+      userId = profile.userId;
+      byId('access-status').textContent = '';
+      gate.hidden = true;
+      workspace.hidden = false;
+      loadList(0);
+      search.focus();
+    } catch (error) {
+      if (controller !== accessRequest || !checkToken() || handleDenial(error.code)) return;
+      byId('access-status').textContent = '';
+      byId('access-error').textContent = error.code === 429 ? rateLimitError : '管理权限验证失败，请检查网络后重试。';
+      byId('access-retry').hidden = false;
+    } finally {
+      if (controller === accessRequest) accessRequest = null;
+    }
+  }
+
+  byId('access-retry').addEventListener('click', checkAccess);
+  window.addEventListener('storage', event => {
+    if (event.key === tokenKey || event.key === null) checkToken();
+  });
+  window.addEventListener('focus', checkToken);
+  window.addEventListener('pagehide', () => {
+    active = false;
+    token = '';
+    resetPage();
+  });
+  window.addEventListener('pageshow', event => {
+    if (!active || event.persisted) {
+      active = true;
+      checkAccess();
+    } else {
+      checkToken();
+    }
   });
 
   function userRow({ id, email, created_at, version }) {
@@ -155,10 +224,16 @@
     }
     const edit = document.createElement('button');
     edit.type = 'button';
-    edit.textContent = '编辑';
-    edit.setAttribute('aria-label', '编辑 ' + email);
-    edit.setAttribute('aria-haspopup', 'dialog');
-    edit.addEventListener('click', () => openEditor({ id, email, version }));
+    if (id === userId) {
+      edit.disabled = true;
+      edit.textContent = '当前账号';
+      edit.setAttribute('aria-describedby', 'self-hint');
+    } else {
+      edit.textContent = '编辑';
+      edit.setAttribute('aria-label', '编辑 ' + email);
+      edit.setAttribute('aria-haspopup', 'dialog');
+      edit.addEventListener('click', () => openEditor({ id, email, version }));
+    }
     row.append(identity, time, edit);
     return row;
   }
@@ -174,7 +249,7 @@
   }
 
   async function loadList(start) {
-    if (!adminKey || dialog.open) return;
+    if (!canManage() || dialog.open) return;
     stopList();
     const controller = listRequest = new AbortController();
     const q = search.value.trim();
@@ -183,9 +258,13 @@
     try {
       const query = new URLSearchParams({ q, offset });
       const data = await request(controller, `${api}?${query}`);
-      if (controller !== listRequest) return;
+      if (controller !== listRequest || !canManage()) return;
+      if (!Array.isArray(data?.list) || !Number.isSafeInteger(data.total) || data.total < 0 ||
+          data.list.some(row => !Number.isSafeInteger(row?.id) || row.id <= 0 || typeof row.email !== 'string' ||
+            !Number.isSafeInteger(row.version) || row.version < 0)) throw new Error();
       if (!data.list.length && start > 0) {
         // 修改邮箱或并发变动可能使最后一页消失。
+        if (data.total > start) throw new Error();
         return loadList(Math.max(0, (Math.ceil(data.total / pageSize) - 1) * pageSize));
       }
       if (data.list.length) {
@@ -199,19 +278,9 @@
       } else {
         showListState(q ? '未找到匹配的登录邮箱。' : '暂无登录账号。');
       }
-      if (!gate.hidden) {
-        gate.hidden = true;
-        workspace.hidden = byId('exit').hidden = false;
-        search.focus();
-      }
     } catch (error) {
-      if (controller !== listRequest) return;
-      if (!gate.hidden || error.code === 401 || error.code === 403) {
-        exitManagement(accessError(error.code));
-        keyInput.focus();
-      } else {
-        showListState('', accessError(error.code));
-      }
+      if (controller !== listRequest || !canManage() || handleDenial(error.code)) return;
+      showListState('', error.code === 429 ? rateLimitError : '账号列表加载失败，请检查网络后重试。');
     } finally {
       if (controller === listRequest) {
         listRequest = null;
@@ -222,6 +291,7 @@
 
   // 从输入发生时起就让上一请求失效，包括等待搜索的这段时间。
   search.addEventListener('input', () => {
+    if (!canManage() || dialog.open) return;
     stopList();
     byId('notice').textContent = '';
     showListState('正在搜索…');
@@ -237,7 +307,7 @@
   byId('retry').addEventListener('click', () => loadList(offset));
 
   function openEditor(row) {
-    if (!adminKey || dialog.open || listRequest || saveRequest) return;
+    if (!canManage() || row?.id === userId || dialog.open || listRequest || saveRequest) return;
     form.reset();
     target = row;
     byId('notice').textContent = '';
@@ -303,13 +373,13 @@
     }
     if (code === 400 || code === 422) return '请检查登录邮箱格式和新密码是否符合要求。';
     if (code === 409) return '该邮箱已注册，请核对账号。';
-    if (code === 429) return accessError(code);
+    if (code === 429) return rateLimitError;
     return '未能确认保存结果，请先核对账号，再重试。';
   }
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!adminKey || !dialog.open || stale || saveRequest) return;
+    if (!canManage() || target?.id === userId || !dialog.open || stale || saveRequest) return;
     const error = validationError();
     byId('form-error').textContent = error;
     if (error) return;
@@ -330,7 +400,7 @@
       if (target) body.expectedVersion = target.version;
       if (password.value) body.password = password.value;
       const saved = await request(controller, target ? `${api}/${target.id}` : api, target ? 'PATCH' : 'POST', body);
-      if (controller !== saveRequest) return;
+      if (controller !== saveRequest || !canManage()) return;
       const created = !target;
       const savedEmail = saved?.email || address;
       clearEditor();
@@ -339,12 +409,7 @@
       if (created) search.value = '';
       loadList(created ? 0 : offset);
     } catch (error) {
-      if (controller !== saveRequest) return;
-      if (error.code === 401 || error.code === 403) {
-        exitManagement(accessError(error.code));
-        keyInput.focus();
-        return;
-      }
+      if (controller !== saveRequest || !canManage() || handleDenial(error.code)) return;
       reviewChanges();
       byId('form-error').textContent = saveError(error);
       byId('account-fields').disabled = stale;
@@ -354,4 +419,6 @@
       if (controller === saveRequest) saveRequest = null;
     }
   });
+
+  checkAccess();
 })();

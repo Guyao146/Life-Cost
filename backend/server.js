@@ -17,7 +17,6 @@ const PORT = process.env.PORT || 3000;
 // 注册开关：.env 默认值（REGISTRATION_ENABLED=true/false），
 // 管理员可通过 API 运行时切换并持久化到 settings 表（优先级更高）
 const REGISTRATION_DEFAULT = (process.env.REGISTRATION_ENABLED || 'true') === 'true';
-const ADMIN_KEY = process.env.ADMIN_KEY || '';
 
 function isRegistrationOpen() {
   const v = getSetting('registration_open');
@@ -69,7 +68,7 @@ function duplicate(reply, row, expected, key = 'id') {
 await fastify.register(auth.routes, { prefix: '/api/auth', ok, isRegistrationOpen });
 
 await fastify.register(auth.adminRoutes, {
-  prefix: '/api/admin', ok, adminKey: ADMIN_KEY, isRegistrationOpen,
+  prefix: '/api/admin', ok, isRegistrationOpen,
   setRegistrationOpen: open => setSetting('registration_open', open ? '1' : '0'),
 });
 

@@ -1,4 +1,4 @@
-const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { isIP } = require('node:net');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -183,8 +183,43 @@ module.exports = function createAuth(secret) {
     }
   }
 
+  const admin = db.prepare('SELECT 1 FROM users WHERE id = ? AND is_admin = 1');
+  const isAdmin = id => Boolean(admin.get(id));
+  const forbidden = '仅限管理员操作';
+
+  // 写入前再次校验，避免密码哈希计算期间退出或被撤权的会话继续生效。
+  function adminError(session) {
+    if (!isActive(session)) return { error: 401 };
+    if (!isAdmin(session.uid)) return { error: 403, msg: forbidden };
+    return null;
+  }
+
   function normalizeEmail(value) {
     return typeof value === 'string' && validEmail(value.trim()) ? value.trim().toLowerCase() : null;
+  }
+
+  function insertUser(email, hash) {
+    if (emailMatches.get(email)) return null;
+    const result = db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)')
+      .run(email, hash, nowISO());
+    const userId = Number(result.lastInsertRowid);
+    db.prepare('INSERT INTO auth_versions (user_id, version) VALUES (?, 0)').run(userId);
+    ensureUserDefaults(userId);
+    return userId;
+  }
+
+  // 仅由服务器本机初始化命令调用，绝不认领已注册的账号。
+  async function createInitialAdmin(address, password) {
+    const email = normalizeEmail(address);
+    if (!email || passwordError(password)) return 'invalid';
+    const hash = await bcrypt.hash(password, 10);
+    return transaction(() => {
+      if (db.prepare('SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1').get()) return 'exists';
+      const userId = insertUser(email, hash);
+      if (!userId) return 'occupied';
+      db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(userId);
+      return 'created';
+    });
   }
 
   async function createUser(req, reply, ok, { admin = false, isRegistrationOpen } = {}) {
@@ -198,14 +233,14 @@ module.exports = function createAuth(secret) {
     const hash = await bcrypt.hash(req.body.password, 10);
     if (!admin && !isRegistrationOpen()) return closed();
     const created = transaction(() => {
-      if (emailMatches.get(email)) return null;
-      const result = db.prepare('INSERT INTO users (email, password, created_at) VALUES (?, ?, ?)')
-        .run(email, hash, nowISO());
-      const userId = Number(result.lastInsertRowid);
-      db.prepare('INSERT INTO auth_versions (user_id, version) VALUES (?, 0)').run(userId);
-      ensureUserDefaults(userId);
+      const denied = admin && adminError(req.session);
+      if (denied) return denied;
+      const userId = insertUser(email, hash);
+      if (!userId) return null;
       return admin ? profile.get(userId) : issueLogin(userId);
     });
+    if (created?.error === 401) return expired(reply);
+    if (created?.error) return fail(reply, created.error, created.msg);
     if (!created) return fail(reply, admin ? 409 : 400, '该邮箱已注册');
     clearLogin(email);
     return ok(created);
@@ -213,11 +248,18 @@ module.exports = function createAuth(secret) {
 
   // 校验快照、修改凭据和撤销会话必须在同一事务完成。后台编辑以列表中的版本为准。
   function updateUser(id, { email, hash, session, expectedVersion }, reply, ok) {
+    const managed = expectedVersion !== undefined;
     const result = transaction(() => {
-      if (session && !isActive(session)) return { error: 401 };
+      if (managed) {
+        const denied = adminError(session);
+        if (denied) return denied;
+        if (id === session.uid) return { error: 403, msg: '请在个人设置中修改自己的登录信息' };
+      } else if (session.uid !== id || !isActive(session)) {
+        return { error: 401 };
+      }
       const current = credentials.get(id);
       if (!current) return { error: 404, msg: '登录账号不存在' };
-      if (!session && (current.version ?? 0) !== expectedVersion) {
+      if (managed && (current.version ?? 0) !== expectedVersion) {
         return { error: 409, msg: '账号信息已变更，请刷新列表后重试' };
       }
       const rename = email !== undefined && email !== current.email.toLowerCase();
@@ -236,22 +278,17 @@ module.exports = function createAuth(secret) {
     if (result.error) return fail(reply, result.error, result.msg);
     clearLogin(result.oldEmail);
     clearLogin(result.row.email);
-    if (!session) return ok(result.row);
+    if (managed) return ok(result.row);
     return ok({ reloginRequired: true }, hash ? '密码已修改，请重新登录' : '邮箱已修改，请重新登录');
   }
 
-  async function adminRoutes(app, { ok, adminKey, setRegistrationOpen, isRegistrationOpen }) {
+  async function adminRoutes(app, { ok, setRegistrationOpen, isRegistrationOpen }) {
     app.setErrorHandler(handleError);
-    const expected = adminKey?.trim() ? Buffer.from(digest(adminKey), 'hex') : null;
-    app.addHook('onRequest', async (req, reply) => {
-      if (!expected) return fail(reply, 403, '服务器未配置管理员密钥，无法远程管理');
-      const attempt = limitIp(req, reply, 'admin-key', 10, '管理员密钥尝试过于频繁，请稍后重试');
-      if (!attempt) return reply;
-      const key = req.headers['x-admin-key'];
-      if (!key || !timingSafeEqual(expected, Buffer.from(digest(key), 'hex'))) {
-        return fail(reply, 401, '管理员密钥错误');
-      }
-      attempt.count--;
+    app.addHook('onRequest', authenticate);
+    app.addHook('preHandler', async (req, reply) => {
+      const denied = adminError(req.session);
+      if (denied?.error === 401) return expired(reply);
+      if (denied) return fail(reply, denied.error, denied.msg);
     });
     app.post('/registration', async (req, reply) => {
       const { open } = req.body || {};
@@ -288,7 +325,7 @@ module.exports = function createAuth(secret) {
         if (error) return fail(reply, 400, error);
         hash = await bcrypt.hash(password, 10);
       }
-      return updateUser(id, { email, hash, expectedVersion }, reply, ok);
+      return updateUser(id, { email, hash, expectedVersion, session: req.session }, reply, ok);
     });
   }
 
@@ -298,7 +335,7 @@ module.exports = function createAuth(secret) {
     app.get('/status', async () => ok({ registrationOpen: isRegistrationOpen() }));
     app.get('/me', { preHandler: app.authenticate }, async (req, reply) => {
       const user = profile.get(req.userId);
-      return user ? ok({ userId: user.id, email: user.email }) : expired(reply);
+      return user ? ok({ userId: user.id, email: user.email, isAdmin: isAdmin(user.id) }) : expired(reply);
     });
     app.post('/register', (req, reply) => createUser(req, reply, ok, { isRegistrationOpen }));
 
@@ -365,5 +402,5 @@ module.exports = function createAuth(secret) {
     });
   }
 
-  return { authenticate, routes, adminRoutes };
+  return { authenticate, routes, adminRoutes, createInitialAdmin };
 };
