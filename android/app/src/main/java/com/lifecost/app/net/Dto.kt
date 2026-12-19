@@ -44,8 +44,9 @@ data class QrLoginInfo(
     val status: String,
     val expiresAt: String,
     val verificationCode: String,
-    val origin: String = "https://cost.mcylyr.cn",
+    val origin: String,
     val browser: String = "网页浏览器",
+    val remainingMs: Long? = null,
 )
 
 // ---------- 实体（与后端 JSON 一致，字段可空以容错） ----------
@@ -201,7 +202,3 @@ data class ItemCheckDto(
     val note: String = "",
     val created_at: String = "",
 )
-
-// ---------- 服务器地址校验 ----------
-@Serializable
-data class PingData(val code: Int = 0)

@@ -1,18 +1,27 @@
 package com.lifecost.app
 
+import android.graphics.BitmapFactory
 import androidx.room.Room
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import com.lifecost.app.data.AppDatabase
 import com.lifecost.app.data.LedgerSession
 import com.lifecost.app.data.Repository
+import com.lifecost.app.net.ApiEnvelope
 import com.lifecost.app.net.ApiFactory
 import com.lifecost.app.net.ApiService
 import com.lifecost.app.net.AuthData
 import com.lifecost.app.net.AuthRequest
 import com.lifecost.app.net.BudgetUpdate
 import com.lifecost.app.sync.SyncEngine
+import com.lifecost.app.ui.qrLoginId
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -22,8 +31,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.POST
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -47,19 +59,105 @@ class LedgerIntegrationTest {
         assertEquals(0, pendingCount())
     }
 
-    @Test(timeout = 90000)
-    fun twoDevicesCanExchangeOfflineRecordsAndRestoreThem() = runBlocking {
+    private val request = AuthRequest("integration@example.test", "local-integration")
+
+    private fun withBackend(test: suspend (Retrofit, ApiService) -> Unit) = runBlocking {
         val fixture = ProcessBuilder("node", requireNotNull(System.getProperty("lifecost.fixture")))
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        val firstDb = ledger()
-        val secondDb = ledger()
         try {
             val origin = fixture.inputStream.bufferedReader().readLine()
             require(origin?.matches(Regex("""http://127\.0\.0\.1:\d+""")) == true) { "请先在 backend 运行 npm ci" }
-            val api = Retrofit.Builder().baseUrl("$origin/")
+            val retrofit = Retrofit.Builder().baseUrl("$origin/")
                 .addConverterFactory(ApiFactory.json.asConverterFactory("application/json".toMediaType()))
-                .build().create(ApiService::class.java)
-            val request = AuthRequest("integration@example.test", "local-integration")
+                .build()
+            test(retrofit, retrofit.create(ApiService::class.java))
+        } finally {
+            fixture.outputStream.close()
+            if (!fixture.waitFor(10, TimeUnit.SECONDS)) fixture.destroyForcibly()
+        }
+    }
+
+    @Serializable
+    private data class BrowserQr(val id: String, val claimKey: String, val image: String, val verificationCode: String)
+
+    @Serializable
+    private data class PollResult(val status: String, val token: String? = null, val userId: Long? = null)
+
+    private interface BrowserApi {
+        @POST("api/auth/qr/create")
+        suspend fun create(@Body body: Map<String, String>): ApiEnvelope<BrowserQr>
+
+        @POST("api/auth/qr/poll")
+        suspend fun poll(@Body claim: Map<String, String>): Response<ApiEnvelope<PollResult>>
+    }
+
+    private fun scanLoginId(image: String): String {
+        val prefix = "data:image/png;base64,"
+        assertTrue(image.startsWith(prefix))
+        val png = Base64.getDecoder().decode(image.removePrefix(prefix))
+        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+        val content = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+        return requireNotNull(qrLoginId(content)) { "手机端无法识别网页登录二维码" }
+    }
+
+    @Test(timeout = 90000)
+    fun qrLoginRequiresPhoneApprovalAndCanOnlyBeClaimedOnce() = withBackend { retrofit, api ->
+        val browser = retrofit.create(BrowserApi::class.java)
+        val session = Device(api.register(request).data!!)
+        val db = ledger()
+        try {
+            val phone = Repository(api, db, session, session.userId)
+            for (approve in listOf(false, true)) {
+                val created = browser.create(emptyMap())
+                assertEquals(0, created.code)
+                val qr = requireNotNull(created.data)
+                val id = scanLoginId(qr.image)
+                assertTrue("解码结果与浏览器会话不一致", id == qr.id)
+                val claim = mapOf("id" to qr.id, "claimKey" to qr.claimKey)
+                suspend fun poll(expected: String): PollResult {
+                    val response = browser.poll(claim)
+                    assertEquals(200, response.code())
+                    val envelope = requireNotNull(response.body())
+                    assertEquals(0, envelope.code)
+                    val result = requireNotNull(envelope.data)
+                    assertEquals(expected, result.status)
+                    if (expected != "approved") assertTrue(result.token == null && result.userId == null)
+                    return result
+                }
+
+                poll("waiting")
+                val info = phone.inspectQrLogin(id).getOrThrow()
+                assertEquals("scanned", info.status)
+                assertEquals(ApiFactory.BASE_URL.trimEnd('/'), info.origin)
+                assertTrue(info.verificationCode.matches(Regex("[0-9]{6}")))
+                assertTrue("手机与网页核对码不一致", qr.verificationCode == info.verificationCode)
+                poll("scanned")
+
+                val expected = if (approve) "approved" else "rejected"
+                assertEquals(expected, phone.decideQrLogin(id, approve).getOrThrow().status)
+                val result = poll(expected)
+                if (!approve) continue
+                val token = requireNotNull(result.token)
+                assertTrue(token.isNotBlank() && token != session.token)
+                assertEquals(session.userId, requireNotNull(result.userId))
+                val accounts = api.accounts("Bearer ${session.token}").data!!
+                assertTrue(accounts.isNotEmpty())
+                assertEquals(accounts, api.accounts("Bearer $token").data)
+                assertEquals(410, browser.poll(claim).code())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test(timeout = 90000)
+    fun twoDevicesCanExchangeOfflineRecordsAndRestoreThem() = withBackend { _, api ->
+        val firstDb = ledger()
+        val secondDb = ledger()
+        try {
             val firstSession = Device(api.register(request).data!!)
             val secondSession = Device(api.login(request).data!!)
             val first = Repository(api, firstDb, firstSession, firstSession.userId)
@@ -123,8 +221,6 @@ class LedgerIntegrationTest {
         } finally {
             firstDb.close()
             secondDb.close()
-            fixture.outputStream.close()
-            if (!fixture.waitFor(10, TimeUnit.SECONDS)) fixture.destroyForcibly()
         }
     }
 }

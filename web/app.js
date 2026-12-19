@@ -179,13 +179,13 @@ function app() {
         if (this.authMode === 'qr' && !this.token) this.startQr();
         if (this.tab === 'settings') this.loadProfile();
       });
+      if (this.token) return this.fullSync();
       try {
         const res = await fetch(API + '/api/auth/status');
         const body = await res.json();
         if (body.code === 0) this.registrationOpen = !!body.data.registrationOpen;
         if (!this.registrationOpen && this.authMode === 'register') this.authMode = 'login';
       } catch (e) { /* 服务器不可达时不影响界面展示 */ }
-      if (this.token) await this.fullSync();
     },
 
     fmt(n) {
@@ -305,22 +305,29 @@ function app() {
     },
 
     async startQr() {
-      if (this.qrLoading || this.token) return;
+      if (this.qrLoading || this.token || this.authMode !== 'qr') return;
+      // 刷新请求携带旧会话，服务端在签发新码时同步撤销旧码。
+      const previous = activeQr;
+      activeQr = null;
       this.stopQr();
       const version = requestVersion;
       this.qrLoading = true;
       this.qrStatus = '正在生成二维码…';
       try {
-        const data = await this.api('/api/auth/qr/create', { method: 'POST', body: '{}' });
+        const data = await this.api('/api/auth/qr/create', {
+          method: 'POST', body: JSON.stringify(previous ? { previous } : {}),
+        });
         const session = { id: data.id, claimKey: data.claimKey };
         if (version !== requestVersion) { cancelSession(session); return; }
         activeQr = session;
         this.qrImage = data.image;
         this.qrCode = data.verificationCode;
-        this.qrStatus = '打开 LifeCost 手机端，点击顶部扫一扫';
-        const deadline = Date.parse(data.expiresAt);
+        this.qrStatus = '打开已登录的 LifeCost，点右上角的「扫一扫」';
+        // 以服务器剩余时长计时，电脑时钟偏差不会让新码一出现就过期。
+        const remaining = data.remainingMs ?? (Date.parse(data.expiresAt) - Date.now());
+        const deadline = performance.now() + remaining;
         const tick = () => {
-          this.qrSeconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+          this.qrSeconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
           if (!this.qrSeconds) {
             this.stopQr();
             this.qrStatus = '二维码已过期，请刷新';
@@ -335,7 +342,6 @@ function app() {
             if (version !== requestVersion) return;
             if (result.status === 'approved') {
               activeQr = null;
-              this.stopQr();
               await this.finishLogin(result.token);
               return;
             }
@@ -354,6 +360,7 @@ function app() {
         };
         if (version === requestVersion) pollTimer = setTimeout(poll, 2000);
       } catch (error) {
+        if (previous) cancelSession(previous);
         if (version === requestVersion) this.qrStatus = error.message;
       } finally {
         if (version === requestVersion) this.qrLoading = false;
@@ -371,7 +378,12 @@ function app() {
     },
 
     async finishLogin(token) {
-      localStorage.setItem('lifecost_token', token);
+      try {
+        localStorage.setItem('lifecost_token', token);
+      } catch {
+        throw new Error('无法保存登录状态，请允许浏览器存储后重试');
+      }
+      this.stopQr();
       this.resetLoginAccount();
       this.token = token;
       this.authEmail = '';

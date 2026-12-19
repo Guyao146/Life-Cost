@@ -25,12 +25,60 @@ after(async () => {
   temp.remove();
 });
 
-function page(fetch) {
+function page(fetch, environment = {}) {
   return runInNewContext(source, {
     location: { origin: 'https://local.invalid' }, localStorage: { getItem: () => null },
-    URLSearchParams, crypto: webcrypto, AbortSignal, fetch,
+    URLSearchParams, crypto: webcrypto, AbortSignal, fetch, ...environment,
   });
 }
+
+test('切换密码登录后丢弃迟到的扫码授权，浏览器无法保存时能刷新重试', async () => {
+  let poll;
+  const ui = page(async () => {}, {
+    localStorage: { getItem: () => null, setItem: () => { throw Error('浏览器禁止存储'); } },
+    setTimeout: fn => { poll = fn; }, clearTimeout() {}, setInterval() {}, clearInterval() {},
+    performance: { now: () => 1000 },
+  });
+  const late = Promise.withResolvers();
+  const start = async () => {
+    ui.authMode = 'qr';
+    ui.api = async () => ({ image: 'test', verificationCode: '012345', remainingMs: 97000 });
+    await ui.startQr();
+    assert.equal(ui.qrSeconds, 97);
+    assert.equal(ui.qrCode, '012345');
+  };
+  await start();
+  ui.api = () => late.promise;
+  const pending = poll();
+  ui.switchAuth('login');
+  late.resolve({ status: 'approved', token: 'test-only' });
+  await pending;
+  assert.equal(ui.authMode, 'login');
+  assert.equal(ui.token, '');
+  assert.equal(ui.qrImage, '');
+  await start();
+  ui.api = () => late.promise;
+  await poll();
+  assert.match(ui.qrStatus, /无法保存登录状态/);
+  assert.equal(ui.qrLoading, false);
+  assert.equal(ui.qrImage, '');
+});
+
+test('注册开关响应晚于登录时只同步一次', async () => {
+  const status = Promise.withResolvers();
+  const ui = page(() => status.promise, {
+    localStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: { getItem: () => null, removeItem() {} },
+    window: { addEventListener() {} }, clearTimeout, clearInterval,
+  });
+  let syncs = 0;
+  ui.fullSync = async () => { syncs++; };
+  const init = ui.init();
+  await ui.finishLogin('test-only');
+  status.resolve(Response.json({ code: 0, data: { registrationOpen: false } }));
+  await init;
+  assert.equal(syncs, 1);
+});
 
 // 让真实的网页保存函数经过 Fastify 路由和临时 SQLite，在入库之后丢掉一次响应。
 async function ledger(name) {

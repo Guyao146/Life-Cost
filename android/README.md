@@ -1,6 +1,6 @@
 # LifeCost Android 端
 
-适配小米 14 Ultra / HyperOS 的个人记账 App。版本 1.6（versionCode 7）使用固定 HTTPS 服务，支持离线记账、库存盘点与手机扫码授权网页登录。
+适配小米 14 Ultra / HyperOS 的个人记账 App。版本 1.7（versionCode 8）使用固定 HTTPS 服务，支持离线记账、库存盘点与手机扫码授权网页登录。
 
 ## 安装（首次）
 

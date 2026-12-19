@@ -1,4 +1,4 @@
-# LifeCost 1.6
+# LifeCost 1.7
 
 LifeCost 用来记录个人收支、跟踪账户余额和盘点家庭物品。Android 可离线记账，手机和网页通过同一个 Fastify 服务和 SQLite 数据库同步。
 
@@ -50,7 +50,7 @@ npm start
 
 ## 手机和网页
 
-Android 1.6 固定连接 `https://cost.mcylyr.cn/`。自建站需要同时调整 `ApiFactory.BASE_URL`、`backend/qr.js` 的 `origin`、手机扫码校验、界面域名提示和二维码测试，再重新编译 APK。运行本地网页不会让手机自动切换到本机服务。
+Android 1.7 固定连接 `https://cost.mcylyr.cn/`。自建站需要同时调整 `ApiFactory.BASE_URL`、`backend/qr.js` 的 `origin`、手机扫码校验、界面域名提示和二维码测试，再重新编译 APK。运行本地网页不会让手机自动切换到本机服务。
 
 1. 用手机登录后，电脑打开登录页，选择「手机扫码」。
 2. 点击手机顶部的扫一扫，扫描自己电脑上的二维码，核对域名和六位数字。

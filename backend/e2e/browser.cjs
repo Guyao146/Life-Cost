@@ -163,13 +163,31 @@ async function main() {
   const old = await server.inject({ method: 'GET', url: '/api/accounts', headers: { authorization: 'Bearer ' + token } });
   assert.equal(old.statusCode, 401);
   const login = await post('auth/login', { email, password: 'a-new-demo-password' });
-  await click('手机扫码');
-  const png = PNG.sync.read(Buffer.from((await page.getByAltText('LifeCost 网页登录二维码').getAttribute('src')).split(',')[1], 'base64'));
-  const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-  assert.ok(qr.data.startsWith('https://cost.mcylyr.cn/login/qr#'));
-  const id = qr.data.split('#')[1];
-  const info = await post('auth/qr/inspect', { id }, login.token);
-  await see(info.verificationCode);
+  const scan = async action => {
+    await click(action);
+    const image = page.getByAltText('LifeCost 网页登录二维码');
+    await image.waitFor({ state: 'visible' });
+    const png = PNG.sync.read(Buffer.from((await image.getAttribute('src')).split(',')[1], 'base64'));
+    const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+    assert.match(qr.data, /^https:\/\/cost\.mcylyr\.cn\/login\/qr#[\w-]{43}$/);
+    const id = qr.data.split('#')[1];
+    const info = await post('auth/qr/inspect', { id }, login.token);
+    await see(info.verificationCode);
+    return id;
+  };
+  const first = await scan('手机扫码');
+  await narrow('qr');
+  const rejected = await scan('刷新二维码');
+  assert.notEqual(first, rejected);
+  const stale = await server.inject({ method: 'POST', url: '/api/auth/qr/decide',
+    headers: { authorization: `Bearer ${login.token}` }, payload: { id: first, approve: true } });
+  assert.equal(stale.statusCode, 410);
+  await post('auth/qr/decide', { id: rejected, approve: false }, login.token);
+  await see('手机已拒绝登录，可刷新后重试');
+  await click('密码登录');
+  await field('邮箱').waitFor({ state: 'visible' });
+  const id = await scan('手机扫码');
+  await see('已扫码，请在手机上核对数字并确认');
   await post('auth/qr/decide', { id, approve: true }, login.token);
   await see('共 5 笔');
   const qrToken = await page.evaluate(() => localStorage.getItem('lifecost_token'));

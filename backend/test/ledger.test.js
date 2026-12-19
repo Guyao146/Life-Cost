@@ -66,6 +66,33 @@ test('手机确认后，只有开码浏览器能领取一次登录凭据', async
   await request('auth/qr/poll', null, poll, 410);
 });
 
+test('刷新仅替换当前浏览器持有的二维码，手机按服务端剩余时间确认', async context => {
+  const { token } = await register('qr-refresh');
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const create = previous => request('auth/qr/create', null, { previous });
+  const first = await create();
+  const previous = { id: first.id, claimKey: first.claimKey };
+  assert.equal(first.remainingMs, 120000);
+  assert.match(first.verificationCode, /^\d{6}$/);
+  now += 50000;
+  const inspected = await request('auth/qr/inspect', token, { id: first.id });
+  assert.equal(inspected.remainingMs, 70000);
+  await request('auth/qr/create', null, { previous: { id: first.id } }, 400);
+  await create({ id: first.id, claimKey: first.id });
+  assert.equal((await request('auth/qr/poll', null, previous)).status, 'scanned');
+  const next = await create(previous);
+  assert.notEqual(next.id, first.id);
+  assert.notEqual(next.claimKey, first.claimKey);
+  await request('auth/qr/decide', token, { id: first.id, approve: true }, 410);
+  await request('auth/qr/poll', null, previous, 410);
+  const poll = { id: next.id, claimKey: next.claimKey };
+  assert.equal((await request('auth/qr/poll', null, poll)).status, 'waiting');
+  now += 120000;
+  await request('auth/qr/inspect', token, { id: next.id }, 410);
+  await request('auth/qr/poll', null, poll, 410);
+});
+
 test('取消、拒绝和过期后均不能再次授权', async () => {
   const { token } = await register('qr-expiry');
   for (const action of ['cancel', 'reject', 'expire']) {

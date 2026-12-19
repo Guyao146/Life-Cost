@@ -166,13 +166,15 @@ object ApiFactory {
         encodeDefaults = true
     }
 
-    val service: ApiService by lazy {
-        val client = OkHttpClient.Builder()
+    val service: ApiService by lazy { create(OkHttpClient.Builder()) }
+
+    // 登录、同步和扫码共用固定的 HTTPS 站点，禁止跟随重定向切换目标。
+    internal fun create(builder: OkHttpClient.Builder): ApiService {
+        val client = builder.followRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
-
-        Retrofit.Builder()
+        return Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))

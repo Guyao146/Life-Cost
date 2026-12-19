@@ -19,6 +19,7 @@ function describe(row) {
   return {
     origin, browser: row.browser, status: row.status,
     verificationCode: row.verification_code, expiresAt: new Date(row.expires_at).toISOString(),
+    remainingMs: Math.max(0, row.expires_at - Date.now()),
   };
 }
 
@@ -31,16 +32,24 @@ module.exports = async function qrRoutes(app, { issueLogin, ok, transaction, lim
 
   app.post('/create', async (req, reply) => {
     if (!limitIp(req, reply, 'qr', 30, '二维码刷新过于频繁，请稍后重试')) return reply;
+    const previous = req.body?.previous;
+    if (previous !== undefined && (!validKey(previous?.id) || !validKey(previous?.claimKey))) {
+      return error(reply, 400, '二维码刷新参数无效');
+    }
     const id = randomKey();
     const claimKey = randomKey();
     const code = String(randomInt(1000000)).padStart(6, '0');
     const image = await QRCode.toDataURL(`${origin}/login/qr#${id}`, { width: 300, margin: 4 });
-    const now = Date.now();
-    db.prepare('DELETE FROM qr_sessions WHERE expires_at <= ?').run(now);
-    const row = db.prepare(`
-      INSERT INTO qr_sessions (id, claim_hash, verification_code, browser, expires_at)
-      VALUES (?, ?, ?, ?, ?) RETURNING *
-    `).get(id, hash(claimKey), code, browserName(req.headers['user-agent']), now + 120000);
+    const row = transaction(() => {
+      const now = Date.now();
+      db.prepare('DELETE FROM qr_sessions WHERE expires_at <= ?').run(now);
+      // 刷新时一并撤销原浏览器的旧码，避免两张码同时有效。
+      if (previous) cancel(previous);
+      return db.prepare(`
+        INSERT INTO qr_sessions (id, claim_hash, verification_code, browser, expires_at)
+        VALUES (?, ?, ?, ?, ?) RETURNING *
+      `).get(id, hash(claimKey), code, browserName(req.headers['user-agent']), now + 120000);
+    });
     return ok({ id, claimKey, image, ...describe(row) });
   });
 
@@ -85,10 +94,14 @@ module.exports = async function qrRoutes(app, { issueLogin, ok, transaction, lim
     return login ? ok({ status: 'approved', ...login }) : invalid(reply);
   });
 
+  function cancel({ id, claimKey }) {
+    db.prepare('DELETE FROM qr_sessions WHERE id = ? AND claim_hash = ?').run(id, hash(claimKey));
+  }
+
   app.post('/cancel', async (req, reply) => {
     const { id, claimKey } = req.body || {};
     if (!validKey(id) || !validKey(claimKey)) return invalid(reply);
-    db.prepare('DELETE FROM qr_sessions WHERE id = ? AND claim_hash = ?').run(id, hash(claimKey));
+    cancel({ id, claimKey });
     return ok();
   });
 };
