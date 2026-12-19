@@ -175,7 +175,19 @@ async function main() {
     await see(info.verificationCode);
     return id;
   };
-  const first = await scan('手机扫码');
+  // 用临近到期的响应验证计时结束后的可见状态，无需等待两分钟。
+  await page.route('**/api/auth/qr/create', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.remainingMs = 900;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await click('手机扫码');
+  await page.getByAltText('LifeCost 网页登录二维码').waitFor({ state: 'visible' });
+  await see('二维码已过期，请刷新');
+  assert.equal(await field('密码').isVisible(), false);
+  assert.equal(await page.getByText(/核对码|秒后失效/).filter({ visible: true }).count(), 0);
+  const first = await scan('刷新二维码');
   await narrow('qr');
   const rejected = await scan('刷新二维码');
   assert.notEqual(first, rejected);

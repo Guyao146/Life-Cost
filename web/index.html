@@ -68,7 +68,7 @@
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
   }
-  [x-cloak] { display: none !important; }
+  [x-cloak], .login-box [hidden] { display: none !important; }
 
   /* ==================== 入场动画 ==================== */
   .fade-up {
@@ -703,7 +703,7 @@
           </div>
           <div class="msg err" x-show="authMsg" x-text="authMsg" role="alert"></div>
           <div class="msg ok" x-show="authNotice" x-text="authNotice" role="status"></div>
-          <form x-show="authMode !== 'qr'" @submit.prevent="submitAuth()">
+          <form :hidden="authMode === 'qr'" @submit.prevent="submitAuth()">
             <div class="field">
               <label for="email">邮箱</label>
               <input id="email" type="email" x-model="authEmail" placeholder="you@example.com" autocomplete="username" required>
@@ -718,17 +718,17 @@
               <button type="button" :disabled="authLoading" @click="switchAuth(authMode === 'login' ? 'register' : 'login')" x-text="authMode === 'login' ? '立即注册' : '去登录'"></button>
             </p>
           </form>
-          <div class="qr-login" x-show="authMode === 'qr'">
+          <div class="qr-login" :hidden="authMode !== 'qr'">
             <div class="qr-frame">
               <template x-if="qrImage"><img :src="qrImage" alt="LifeCost 网页登录二维码"></template>
-              <svg x-show="!qrImage" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+              <svg :hidden="!!qrImage" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
                 <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 0v4h3m4-7v1m0 5v1"/>
               </svg>
             </div>
             <p class="qr-hint" role="status" x-text="qrStatus"></p>
-            <p x-show="qrCode">核对码　<span class="qr-code" x-text="qrCode"></span></p>
+            <p :hidden="!qrCode">核对码　<span class="qr-code" x-text="qrCode"></span></p>
             <div class="qr-footer">
-              <span class="muted" x-show="qrSeconds" x-text="qrSeconds + ' 秒后失效'"></span>
+              <span class="muted" :hidden="!qrSeconds" x-text="qrSeconds + ' 秒后失效'"></span>
               <button class="ghost" :disabled="qrLoading" @click="startQr()">刷新二维码</button>
             </div>
           </div>
@@ -1357,6 +1357,6 @@
     </div>
   </template>
 </div>
-<script src="app.js?v=20261215-2"></script>
+<script src="app.js?v=20261219-qr"></script>
 </body>
 </html>
