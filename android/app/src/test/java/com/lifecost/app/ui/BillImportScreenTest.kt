@@ -1,5 +1,7 @@
 package com.lifecost.app.ui
 
+import android.app.DatePickerDialog
+import android.content.DialogInterface
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -33,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h760dp-xxhdpi")
@@ -109,6 +112,29 @@ class BillImportScreenTest {
         compose.onNodeWithContentDescription("关闭导入").performClick()
         assertFalse(session.visible)
         assertTrue(runBlocking { db.transactionDao().getPending().isEmpty() })
+    }
+
+    @Test fun calendarChangesDayAndOnlyImportsTheNewDay() {
+        load()
+        compose.onNodeWithText("2026-01-31").performClick()
+        compose.runOnIdle {
+            val calendar = ShadowDialog.getLatestDialog() as DatePickerDialog
+            calendar.updateDate(2026, 1, 1) // Android 月份从 0 开始
+            assertEquals(1, calendar.datePicker.month)
+            assertEquals(1, calendar.datePicker.dayOfMonth)
+            assertTrue(calendar.getButton(DialogInterface.BUTTON_POSITIVE).performClick())
+        }
+        // 系统弹窗通过主线程消息队列分发确认结果。
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        compose.runOnIdle { assertEquals(ImportPeriod(day.plusDays(1), day.plusDays(1)), session.period) }
+        compose.waitUntil(10000) { !session.reading && session.preview?.period?.start == day.plusDays(1) }
+        compose.onNodeWithText("支出 ¥12.00").assertIsDisplayed()
+        compose.onNodeWithText("确认导入 1 笔").performClick()
+        compose.waitUntil(10000) { session.result != null && !session.saving }
+        val tx = runBlocking { db.transactionDao().getPending().single() }
+        assertEquals("2026-02-01", tx.date)
+        assertEquals(12.0, tx.amount, 0.0)
+        assertEquals(1, opened)
     }
 
     @Test fun explicitConfirmationWritesOnlySelectedPaymentsAndOffersTheRightMonth() {
