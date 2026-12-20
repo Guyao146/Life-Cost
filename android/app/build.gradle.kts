@@ -10,8 +10,8 @@ plugins {
 
 // 版本管理：升级 App 只需改这里（versionCode +1，versionName +0.1）
 // 签名固定不变 → 新 APK 直接覆盖安装，数据不丢
-val appVersionCode = 8
-val appVersionName = "1.7"
+val appVersionCode = 9
+val appVersionName = "1.8"
 
 val keystoreProperties = Properties().apply {
     val propertiesFile = rootProject.file("keystore.properties")
@@ -102,6 +102,7 @@ dependencies {
     // WorkManager：每日记账提醒调度
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("net.lingala.zip4j:zip4j:2.11.5") // 官方账单的加密压缩包
 
     // 安全存储（token 加密）
     implementation("androidx.security:security-crypto:1.1.0")

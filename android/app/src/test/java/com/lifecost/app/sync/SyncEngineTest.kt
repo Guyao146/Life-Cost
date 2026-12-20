@@ -11,7 +11,9 @@ import com.lifecost.app.data.SyncSession
 import com.lifecost.app.data.TransactionEntity
 import com.lifecost.app.net.AccountDto
 import com.lifecost.app.net.ApiEnvelope
+import com.lifecost.app.net.ApiFactory
 import com.lifecost.app.net.ItemCategoryDto
+import com.lifecost.app.net.ItemDto
 import com.lifecost.app.net.MetadataMapping
 import com.lifecost.app.net.PullRequest
 import com.lifecost.app.net.PushError
@@ -19,7 +21,10 @@ import com.lifecost.app.net.PushRequest
 import com.lifecost.app.net.PushResult
 import com.lifecost.app.net.SyncApi
 import com.lifecost.app.net.SyncData
+import com.lifecost.app.net.TransactionDto
+import com.lifecost.app.sync.Mappers.toDto
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -287,6 +292,205 @@ class SyncEngineTest {
         onPull = { throw AssertionError("切换账号不应继续拉取") }
         assertTrue(engine.incrementalSync() is SyncEngine.SyncResult.Failure)
         assertEquals(category, db.categoryDao().getPending().single())
+    }
+
+    private val tradeTime = "2021-05-10T08:00:00.000Z"
+    private fun bill(index: Int, note: String = "餐".repeat(120_000)) = tx.copy(
+        syncId = "bill-wechat-${index.toString(16).padStart(64, '0')}", description = note,
+        date = "2021-05-10", createdAt = tradeTime, updatedAt = tradeTime,
+    )
+
+    private fun PushRequest.bytes() = ApiFactory.json.encodeToString(this).toByteArray(Charsets.UTF_8).size
+
+    @Test
+    fun thousandsOfBillsFitTheWireLimitIncludingEscapesDelimitersAndOtherRecords() {
+        val note = "米饭\"茶\"\\店\n".repeat(12)
+        val rows = List(4_500) { bill(it, note).toDto() }
+        val pending = PushRequest(transactions = rows, items = listOf(ItemDto(sync_id = "tea", note = "茶".repeat(80_000))))
+        val limit = 1024 * 1024
+        assertTrue(pending.bytes() > limit)
+        val batches = PushBatches(pending)
+        val ids = RemappedIds(emptyMap(), emptyMap(), emptyMap())
+        val requests = listOf(checkNotNull(batches.next(null))) + generateSequence { batches.next(ids) }.toList()
+        assertTrue(requests.size in 2..5)
+        assertEquals(rows, requests.flatMap { it.transactions })
+        assertEquals(pending.items, requests.flatMap { it.items })
+        assertTrue(requests.all { it.bytes() <= limit })
+        for ((batch, next) in requests.zipWithNext()) {
+            assertTrue(batch.copy(transactions = batch.transactions + next.transactions.first()).bytes() > limit)
+        }
+    }
+
+    @Test
+    fun exactlyOneMiBFitsAndOneExtraByteMovesTheLastBillToTheNextRequest() {
+        val limit = 1024 * 1024
+        val first = bill(1, "首笔").toDto()
+        val last = bill(2, "").toDto()
+        val padding = "x".repeat(limit - PushRequest(transactions = listOf(first, last)).bytes())
+        val exact = PushRequest(transactions = listOf(first, last.copy(description = padding)))
+        assertEquals(limit, exact.bytes())
+        assertEquals(exact, PushBatches(exact).next(null))
+
+        val larger = last.copy(description = padding + "x")
+        val split = PushBatches(PushRequest(transactions = listOf(first, larger)))
+        assertEquals(listOf(first), split.next(null)?.transactions)
+        assertEquals(listOf(larger), split.next(RemappedIds(emptyMap(), emptyMap(), emptyMap()))?.transactions)
+    }
+
+    @Test
+    fun laterBatchesUseVerifiedIdsAndRetryOnlyUnconfirmedBillsAfterLostReply() = runBlocking {
+        db.accountDao().insert(account.copy(id = -1))
+        db.categoryDao().insert(category)
+        val dao = db.transactionDao()
+        val bills = List(6) { bill(it).copy(accountId = -1, categoryId = -2) }
+        dao.upsertAll(bills)
+        val initial = session.lastSyncTime
+        val requests = mutableListOf<PushRequest>()
+        val server = linkedMapOf<String, TransactionDto>()
+        onPush = { batch ->
+            requests.add(batch)
+            assertEquals(2, batch.transactions.size)
+            assertTrue(batch.bytes() <= 1024 * 1024)
+            val first = requests.size == 1
+            if (first) {
+                assertEquals(-1, batch.accounts.single().id)
+                assertEquals(-2, batch.categories.single().id)
+                assertTrue(batch.transactions.all { it.account_sync_id == "account" && it.category_sync_id == "expense" })
+            } else {
+                assertTrue(batch.accounts.isEmpty() && batch.categories.isEmpty())
+                assertTrue(batch.transactions.all { it.account_id == 41 && it.category_id == 42 &&
+                    it.account_sync_id == null && it.category_sync_id == null })
+            }
+            val keys = batch.transactions.map { it.sync_id }
+            val duplicates = keys.count { it in server }
+            for (row in batch.transactions) {
+                server.getOrPut(row.sync_id) { row.copy(id = 100 + server.size, account_id = 41, category_id = 42,
+                    account_sync_id = null, category_sync_id = null) }
+            }
+            if (requests.size == 2) throw IOException() // 服务端已写入，客户端未收到回执
+            onPull = { request ->
+                val since = when {
+                    duplicates > 0 -> "1970-01-01T00:00:00.000Z"
+                    first -> initial
+                    else -> now
+                }
+                assertEquals(since, request.last_sync_time)
+                SyncData(server_time = now, accounts = batch.accounts.map { it.copy(id = 41) },
+                    categories = batch.categories.map { it.copy(id = 42) },
+                    transactions = if (duplicates > 0) server.values.toList() else keys.map { server.getValue(it) })
+            }
+            PushResult(accepted = batch.recordCount - duplicates, conflicts = duplicates, receiptCursor = true,
+                receipts = mapOf("transactions" to keys), mappings = if (first) listOf(
+                    MetadataMapping("accounts", "account", 41), MetadataMapping("categories", "expense", 42),
+                ) else emptyList())
+        }
+        val offline = engine.incrementalSync()
+        assertTrue(offline is SyncEngine.SyncResult.Failure && offline.retryable)
+        assertEquals(initial, session.lastSyncTime)
+        assertEquals(4, dao.getPending().size)
+        assertTrue(dao.getPending().all { it.accountId == 41 && it.categoryId == 42 })
+        assertEquals(SyncEngine.SyncResult.Success(pulled = 6, pushed = 2), engine.incrementalSync())
+        assertEquals(4, requests.size)
+        assertEquals(requests[1], requests[2])
+        assertEquals(bills.map { it.syncId }.toSet(), server.keys)
+        assertTrue(dao.getPending().isEmpty())
+        assertTrue(dao.getAllActive().all { it.createdAt == tradeTime && it.updatedAt == tradeTime })
+        assertEquals(now, session.lastSyncTime)
+    }
+
+    @Test
+    fun receiptsDoNotCrossBatchBoundariesAndDeletesSurvivePartialSuccess() = runBlocking {
+        val dao = db.transactionDao()
+        val rows = List(4) { bill(it) }
+        val ids = rows.map { dao.insert(it) }
+        val initial = session.lastSyncTime
+        val remote = mutableListOf<TransactionDto>()
+        var calls = 0
+        onPush = { batch ->
+            calls++
+            val keys = batch.transactions.map { it.sync_id }
+            if (calls == 1) dao.softDelete(ids[2], now)
+            remote.addAll(batch.transactions.mapIndexed { i, row ->
+                val saved = row.copy(id = 10 * calls + i)
+                if (row.sync_id == rows[3].syncId) saved.copy(is_deleted = 1, updated_at = now) else saved
+            })
+            onPull = { request ->
+                if (calls == 2) assertTrue(request.last_sync_time.startsWith("1970-"))
+                SyncData(server_time = now, transactions = remote.toList())
+            }
+            // 第二批即使带回第一批漏掉的 ID，也不能替第一批确认。
+            PushResult(accepted = 1, receiptCursor = calls == 1, receipts = mapOf("transactions" to
+                if (calls == 1) keys.take(1) else keys + rows[1].syncId))
+        }
+        val partial = engine.incrementalSync()
+        assertEquals(SyncEngine.SyncResult.Failure("2 条未同步，已保留在本机", retryable = true), partial)
+        assertEquals(initial, session.lastSyncTime)
+        assertEquals(setOf(rows[1].syncId, rows[2].syncId), dao.getPending().map { it.syncId }.toSet())
+        assertEquals(1, dao.getByLocalId(ids[2])?.isDeleted)
+        assertEquals(1, dao.getByLocalId(ids[3])?.isDeleted)
+        assertEquals(0, dao.getByLocalId(ids[3])?.pendingSync)
+    }
+
+    @Test
+    fun missingAccountMappingDefersItsRemainingBillsButIndependentTransactionsStillSync() = runBlocking {
+        db.accountDao().insert(account.copy(id = -1))
+        val dao = db.transactionDao()
+        dao.upsertAll(List(4) { bill(it).copy(accountId = -1) } + tx)
+        val initial = session.lastSyncTime
+        var calls = 0
+        onPush = { batch ->
+            calls++
+            if (calls > 1) assertEquals(listOf(tx.syncId), batch.transactions.map { it.sync_id })
+            onPull = { SyncData(server_time = now, accounts = batch.accounts.map { it.copy(id = 41) },
+                transactions = batch.transactions.mapIndexed { i, row -> row.copy(id = 10 * calls + i,
+                    account_id = if (row.account_id < 0) 41 else row.account_id) }) }
+            PushResult(accepted = batch.recordCount, receiptCursor = true,
+                receipts = mapOf("transactions" to batch.transactions.map { it.sync_id }))
+        }
+        val partial = engine.incrementalSync()
+        assertTrue(partial is SyncEngine.SyncResult.Failure && partial.retryable)
+        assertEquals(initial, session.lastSyncTime)
+        assertEquals(2, calls)
+        assertEquals(-1, db.accountDao().getPending().single().id)
+        assertEquals(4, dao.getPending().size)
+        assertTrue(dao.getPending().all { it.accountId == -1 })
+        assertEquals(0, dao.getBySyncId(tx.syncId)?.pendingSync)
+    }
+
+    @Test
+    fun oversizedRowStaysPendingWithoutBlockingOtherTransactions() = runBlocking {
+        val dao = db.transactionDao()
+        val tooLarge = bill(1, "餐".repeat(350_000))
+        dao.insert(tooLarge)
+        dao.insert(tx)
+        onPush = { batch ->
+            assertEquals(listOf(tx.toDto()), batch.transactions)
+            onPull = { SyncData(server_time = now, transactions = listOf(tx.toDto().copy(id = 5))) }
+            PushResult(accepted = 1)
+        }
+        val result = engine.incrementalSync()
+        assertTrue(result is SyncEngine.SyncResult.Failure && !result.retryable)
+        assertEquals(tooLarge.syncId, dao.getPending().single().syncId)
+        assertEquals(5, dao.getBySyncId(tx.syncId)?.id)
+    }
+
+    @Test
+    fun repeatedOfflineImportUsesFirstConfirmedCategoryButNeverChangesAmount() = runBlocking {
+        val dao = db.transactionDao()
+        val first = bill(1, "同一笔付款").copy(accountId = 1, categoryId = 2)
+        val second = first.copy(syncId = "bill-alipay-second")
+        dao.upsertAll(listOf(first, second))
+        onPush = { batch ->
+            onPull = { SyncData(server_time = now, transactions = batch.transactions.map {
+                if (it.sync_id == first.syncId) it.copy(id = 19, category_id = 4)
+                else it.copy(id = 20, amount = 50.0)
+            }) }
+            PushResult(conflicts = 2, receipts = mapOf("transactions" to listOf(first.syncId, second.syncId)))
+        }
+        assertTrue(engine.incrementalSync() is SyncEngine.SyncResult.Failure)
+        assertEquals(4, dao.getBySyncId(first.syncId)?.categoryId)
+        assertEquals(second.syncId, dao.getPending().single().syncId)
+        assertEquals(second.amount, dao.getPending().single().amount, 0.0)
     }
 
     @Test

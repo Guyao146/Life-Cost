@@ -10,10 +10,17 @@ import java.util.Base64
  */
 object PaymentParser {
 
-    private fun digest(value: String): String {
+    internal fun digest(value: String): String {
         val hash = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
     }
+
+    // 通知与历史账单双向核对，原始单号不进入备注或同步请求。
+    internal fun importId(owner: Long, group: String, tradeDigest: String) =
+        "bill-$group-" + digest("$owner|trade|$tradeDigest")
+
+    internal fun captureId(owner: Long, key: String, amount: Double, type: String) =
+        "capture-" + digest("$owner|$key|$amount|$type")
 
     data class Parsed(
         val amount: Double,
@@ -24,8 +31,10 @@ object PaymentParser {
         fun syncId(owner: Long, source: String, eventKey: String, timestamp: Long): String {
             // 仅明确的交易号可跨来源。其余保持旧事件键，交给 Room 唯一索引原子防重。
             val key = if (tradeDigest != null) "trade|$tradeDigest" else "$source|$eventKey|$timestamp"
-            return "capture-" + digest("$owner|$key|$amount|$type")
+            return captureId(owner, key, amount, type)
         }
+
+        internal fun importedId(owner: Long, group: String) = tradeDigest?.let { importId(owner, group, it) }
     }
 
     /** 单个支付 App 的解析规则 */

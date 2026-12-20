@@ -79,6 +79,8 @@ class AutoCaptureService : NotificationListenerService() {
             if (tokenStore.userId != owner || !CapturePrefs.ready(ctx, owner) ||
                 !CapturePrefs.isSourceEnabled(source, ctx, owner)) return@withTransaction false
             val group = CapturePrefs.GROUPS.first { source in it.packages }
+            val imported = payment.importedId(owner, group.id)
+            if (imported != null && db.transactionDao().getBySyncId(imported) != null) return@withTransaction false
             val bound = CapturePrefs.boundAccount(ctx, owner, group.id)
             val account = CapturePrefs.resolveAccount(group.id, bound, db.accountDao().getAll())
                 ?: return@withTransaction false

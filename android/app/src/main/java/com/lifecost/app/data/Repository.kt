@@ -142,6 +142,8 @@ class Repository(
         }
     }
 
+    internal val billImports = BillImportStore(db, tokenStore, owner)
+
     // ---------- 交易（核心：离线记账） ----------
     fun observeTransactions(
         start: String?, end: String?, accountId: Int, categoryId: Int, type: String?,

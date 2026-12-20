@@ -6,6 +6,11 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.lifecost.app.billimport.BillFileReader
+import com.lifecost.app.billimport.BillParser
+import com.lifecost.app.billimport.ImportPeriod
+import com.lifecost.app.billimport.ImportTarget
+import com.lifecost.app.billimport.prepare
 import com.lifecost.app.data.AppDatabase
 import com.lifecost.app.data.LedgerSession
 import com.lifecost.app.data.Repository
@@ -17,12 +22,15 @@ import com.lifecost.app.net.AuthRequest
 import com.lifecost.app.net.BudgetUpdate
 import com.lifecost.app.sync.SyncEngine
 import com.lifecost.app.ui.qrLoginId
+import java.io.IOException
+import java.time.LocalDate
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -150,6 +158,69 @@ class LedgerIntegrationTest {
             }
         } finally {
             db.close()
+        }
+    }
+
+    @Test(timeout = 90000)
+    fun offlineBillImportSyncsOriginalDateAndReplayCannotReviveDeletedBills() = withBackend { retrofit, api ->
+        val firstDb = ledger()
+        val secondDb = ledger()
+        try {
+            val firstSession = Device(api.register(request).data!!)
+            val secondSession = Device(api.login(request).data!!)
+            val first = Repository(api, firstDb, firstSession, firstSession.userId)
+            val second = Repository(api, secondDb, secondSession, secondSession.userId)
+            first.sync()
+            second.sync()
+
+            val client = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()
+            val offlineApi = retrofit.newBuilder().client(client).build().create(ApiService::class.java)
+            val offline = Repository(offlineApi, firstDb, firstSession, firstSession.userId)
+            val csv = """
+                交易时间,交易类型,交易对方,商品,收/支,金额(元),当前状态,交易单号
+                2024-03-01 12:30:00,商户消费,食堂,午餐,支出,18.00,支付成功,20240301001
+                2024-02-29 00:05:00,商户消费,便利店,牛奶,支出,6.35,支付成功,20240229001
+            """.trimIndent()
+            fun document() = BillParser.parse(BillFileReader.read(csv.byteInputStream())).prepare(firstSession.userId)
+            val day = LocalDate.of(2024, 2, 29)
+            val period = ImportPeriod(day, day)
+            val preview = offline.billImports.preview(document(), period)
+            assertEquals(1, preview.outside)
+            val selected = preview.safeIds("expense")
+            val target = ImportTarget(
+                account = offline.observeAccounts().first().single { it.type == "wechat" }.syncId,
+                expense = offline.observeCategories().first().first { it.type == "expense" }.syncId,
+                income = null,
+            )
+            assertEquals(1, offline.billImports.commit(preview, selected, target).inserted)
+            val failure = offline.incrementalSync()
+            assertTrue(failure is SyncEngine.SyncResult.Failure && failure.retryable)
+            assertEquals(day.toString(), firstDb.transactionDao().getPending().single().date)
+
+            first.sync()
+            second.sync()
+            val bill = second.observeTransactions(null, null, 0, 0, null).first().single()
+            assertEquals(day.toString(), bill.date)
+            assertEquals("2024-02-28T16:05:00.000Z", bill.createdAt)
+            assertEquals(6.35, bill.amount, 0.0)
+            assertEquals(selected.single(), bill.syncId)
+
+            suspend fun assertReplaySkipped(device: Repository) {
+                assertEquals(1, device.billImports.preview(document(), period).duplicates)
+                // 即便提交同步前打开的旧预览，也不能覆盖已有交易或撤销删除。
+                assertEquals(0, device.billImports.commit(preview, selected, target).inserted)
+                assertEquals(0, device.pendingCount())
+            }
+            assertReplaySkipped(second)
+            second.deleteTransaction(bill.localId)
+            second.sync()
+            first.sync()
+            assertReplaySkipped(first)
+            assertTrue(first.observeTransactions(null, null, 0, 0, null).first().isEmpty())
+            assertEquals(bill.syncId, first.observeDeleted().first().single().syncId)
+        } finally {
+            firstDb.close()
+            secondDb.close()
         }
     }
 

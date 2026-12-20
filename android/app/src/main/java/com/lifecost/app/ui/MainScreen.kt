@@ -249,6 +249,9 @@ private fun BillTab(vm: MainViewModel, onEdit: (BillDraft) -> Unit) {
                 if (filter.hasFilters) {
                     TextButton(onClick = { vm.billFilter.value = BillFilter(filter.month) }) { Text("清除筛选") }
                 }
+                TextButton(enabled = !exporting && !saving, onClick = {
+                    vm.billImport.open(java.time.YearMonth.parse(filter.month))
+                }) { Text("导入账单") }
                 TextButton(enabled = !exporting, onClick = { showExport = true }) {
                     Text(if (exporting) "导出中…" else "导出 CSV")
                 }
@@ -270,6 +273,13 @@ private fun BillTab(vm: MainViewModel, onEdit: (BillDraft) -> Unit) {
         }
     }
 
+    if (vm.billImport.visible) {
+        val categories by vm.categories.collectAsState()
+        BillImportScreen(vm.billImport, accounts, categories) { month ->
+            vm.billFilter.value = BillFilter(month.toString())
+            vm.billImport.close()
+        }
+    }
     if (showExport) {
         AlertDialog(
             onDismissRequest = { showExport = false },

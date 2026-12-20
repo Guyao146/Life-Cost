@@ -11,8 +11,10 @@ import com.lifecost.app.net.SyncData
 import com.lifecost.app.sync.Mappers.toDto
 import com.lifecost.app.sync.Mappers.toEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 
 class SyncEngine(
@@ -76,43 +78,59 @@ class SyncEngine(
         ) to movedPositiveId
     }
 
-    private suspend fun sync(full: Boolean): SyncResult = lock.withLock {
+    private suspend fun sync(full: Boolean): SyncResult = withContext(Dispatchers.Default) {
+        lock.withLock { syncLocked(full) }
+    }
+
+    private suspend fun syncLocked(full: Boolean): SyncResult {
         val token = tokenStore.token
         fun sameSession() = owner == tokenStore.userId && token == tokenStore.token
-        if (token.isBlank() || owner <= 0 || !sameSession()) return@withLock SyncResult.Failure("请重新登录")
+        if (token.isBlank() || owner <= 0 || !sameSession()) return SyncResult.Failure("请重新登录")
         val auth = "Bearer $token"
-        try {
+        return try {
             val history = if (!legacyChecked && metadata.needsVerification()) pull(auth, EPOCH) else null
             check(sameSession())
-            val (batch, movedPositiveId) = snapshot(history)
-            val sent = batch.accounts.size + batch.categories.size + batch.itemCategories.size +
-                batch.transactions.size + batch.items.size + batch.itemChecks.size
-            check(sameSession())
-            val result = if (sent > 0) {
-                val response = api.push(auth, batch)
-                check(response.code == 0)
-                checkNotNull(response.data)
-            } else PushResult()
-            check(sameSession())
-            val since = if (full || history != null || movedPositiveId || result.conflicts > 0 || (sent > 0 && !result.receiptCursor)) {
-                EPOCH
-            } else tokenStore.lastSyncTime
-            val data = if (history != null && sent == 0) history else pull(auth, since)
-            val confirmed = db.withTransaction {
+            val (pending, movedPositiveId) = snapshot(history)
+            val batches = PushBatches(pending)
+            var firstBatchIds: RemappedIds? = null
+            var since = if (full || history != null || movedPositiveId) EPOCH else tokenStore.lastSyncTime
+            var confirmed = 0
+            var errors = 0
+            var pulled = 0
+            var pushed = 0
+            while (true) {
+                val batch = batches.next(firstBatchIds) ?: break
                 check(sameSession())
-                val count = merge(data, batch, result)
+                val result = if (batch.recordCount > 0) {
+                    val response = api.push(auth, batch)
+                    check(response.code == 0)
+                    checkNotNull(response.data)
+                } else PushResult()
                 check(sameSession())
-                count
+                if (result.conflicts > 0 || (batch.recordCount > 0 && !result.receiptCursor)) since = EPOCH
+                val data = if (history != null && pending.recordCount == 0) history else pull(auth, since)
+                // 回执仅确认本批快照。逐批提交已核实的记录，断线后只重试仍在队列中的行。
+                val (count, ids) = db.withTransaction {
+                    check(sameSession())
+                    val merged = merge(data, batch, result)
+                    check(sameSession())
+                    merged
+                }
+                if (firstBatchIds == null) firstBatchIds = ids
+                confirmed += count
+                errors += result.errors.size
+                pushed += result.accepted
+                pulled += data.accounts.size + data.categories.size + data.itemCategories.size +
+                    data.transactions.size + data.items.size + data.itemChecks.size
+                since = data.server_time
             }
             legacyChecked = true
-            val missing = maxOf(result.errors.size, sent - confirmed)
+            val missing = maxOf(errors, pending.recordCount - confirmed)
             if (missing > 0) {
-                SyncResult.Failure("$missing 条未同步，已保留在本机", retryable = result.errors.isEmpty())
+                SyncResult.Failure("$missing 条未同步，已保留在本机", retryable = errors == 0 && !batches.hasOversizedRow)
             } else {
-                if (sameSession()) tokenStore.lastSyncTime = data.server_time
-                val pulled = data.accounts.size + data.categories.size + data.itemCategories.size +
-                    data.transactions.size + data.items.size + data.itemChecks.size
-                SyncResult.Success(pulled, result.accepted)
+                if (sameSession()) tokenStore.lastSyncTime = since
+                SyncResult.Success(pulled, pushed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -126,7 +144,7 @@ class SyncEngine(
         }
     }
 
-    private suspend fun merge(data: SyncData, batch: PushRequest, result: PushResult): Int {
+    private suspend fun merge(data: SyncData, batch: PushRequest, result: PushResult): Pair<Int, RemappedIds> {
         val ids = metadata.merge(data, batch, result)
         var confirmed = ids.count
         val rejectedKeys = result.errors.groupBy { it.kind }.mapValues { entry -> entry.value.map { it.sync_id }.toSet() }
@@ -136,13 +154,7 @@ class SyncEngine(
             if (receipts == null) return matches && (result.accepted > 0 || result.conflicts > 0)
             return key in receipts[kind].orEmpty()
         }
-        val sentTransactions = batch.transactions.associate { tx ->
-            tx.sync_id to tx.copy(
-                account_id = ids.accounts[tx.account_id] ?: tx.account_id,
-                category_id = ids.categories[tx.category_id] ?: tx.category_id,
-                account_sync_id = null, category_sync_id = null,
-            )
-        }
+        val sentTransactions = batch.transactions.associate { it.sync_id to it.resolveReferences(ids) }
         val sentItems = batch.items.associate { item ->
             item.sync_id to item.copy(
                 category_id = ids.itemCategories[item.category_id] ?: item.category_id,
@@ -161,8 +173,15 @@ class SyncEngine(
                     if (local.toDto() != sentTransactions[local.syncId] ||
                         local.accountId <= 0 || local.categoryId <= 0) continue
                     val matches = local.copy(id = incoming.id, pendingSync = 0) == incoming
-                    if (!acknowledged("transactions", local.syncId, matches) ||
-                        (!matches && local.updatedAt == incoming.updatedAt)) continue
+                    if (!acknowledged("transactions", local.syncId, matches)) continue
+                    if (!matches && local.updatedAt == incoming.updatedAt) {
+                        // 两台离线设备可为同一笔导入选不同分类。仅接纳已回执、未改动过的同一支付。
+                        val repeatedImport = local.id == 0 && local.syncId.startsWith("bill-") &&
+                            local.createdAt == local.updatedAt && local.createdAt == incoming.createdAt &&
+                            local.date == incoming.date && local.type == incoming.type &&
+                            local.amount == incoming.amount && local.isDeleted == incoming.isDeleted
+                        if (!repeatedImport) continue
+                    }
                     confirmed++
                 }
             }
@@ -200,6 +219,6 @@ class SyncEngine(
             }
             checks.insert(incoming)
         }
-        return confirmed
+        return confirmed to ids
     }
 }

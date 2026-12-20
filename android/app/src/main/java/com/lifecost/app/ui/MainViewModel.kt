@@ -42,6 +42,7 @@ class MainViewModel(
     val pendingCount = repo.observePendingCount().stateIn(viewModelScope, SharingStarted.WhileSubscribed(3000), 0)
     val toast = MutableStateFlow<String?>(null)
     val saving = MutableStateFlow(false)
+    internal val billImport = BillImportSession(viewModelScope, repo) { backgroundSync() }
     internal val billExport = BillExport(
         scope = viewModelScope,
         loadAll = {
@@ -187,6 +188,7 @@ class MainViewModel(
     suspend fun decideQrLogin(id: String, approve: Boolean) = repo.decideQrLogin(id, approve)
 
     fun logout() {
+        billImport.close()
         viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.logout() }
     }
 

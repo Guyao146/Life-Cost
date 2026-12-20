@@ -140,6 +140,13 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE syncId = :syncId LIMIT 1")
     suspend fun getBySyncId(syncId: String): TransactionEntity?
 
+    // 精确匹配也要保留已删除和改过日期的交易。
+    @Query("SELECT syncId FROM transactions WHERE syncId IN (:ids)")
+    suspend fun existingIds(ids: List<String>): List<String>
+
+    @Query("SELECT * FROM transactions WHERE isDeleted = 0 AND date BETWEEN :start AND :end")
+    suspend fun activeBetween(start: String, end: String): List<TransactionEntity>
+
     @Upsert
     suspend fun upsertAll(list: List<TransactionEntity>)
 
